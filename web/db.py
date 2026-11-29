@@ -1,6 +1,5 @@
 """Separate live and disposable databases; importing this module never connects."""
 import os
-import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -38,7 +37,6 @@ def transaction(area='live'):
 
 
 def run_script(area, filename):
-    cfg = settings(area)
     if filename not in (SCRIPTS if area == 'sandbox' else {'portal.sql'}):
         raise ValueError('Unknown setup script')
     sql = (SQL / filename).read_text(encoding='utf-8')
@@ -46,16 +44,33 @@ def run_script(area, filename):
         # Original lab scripts explicitly select the legacy database. Never execute those directives.
         sql = '\n'.join(line for line in sql.splitlines() if line.strip() not in {
             'CREATE DATABASE IF NOT EXISTS course_recommendation_system;', 'USE course_recommendation_system;'})
-    cmd = [os.getenv('MYSQL_BIN', 'mysql'), '--no-defaults', '--default-character-set=utf8mb4',
-           '--user=' + cfg['user'], '--database=' + cfg['database']]
-    if cfg['unix_socket']:
-        cmd += ['--protocol=SOCKET', '--socket=' + cfg['unix_socket']]
-    else:
-        cmd += ['--protocol=TCP', '--host=' + cfg['host'], '--port=' + str(cfg['port'])]
-    proc = subprocess.run(cmd, input=sql, text=True, capture_output=True,
-                          env={**os.environ, 'MYSQL_PWD': cfg['password']}, timeout=90)
-    if proc.returncode:
-        raise RuntimeError(f'{filename} failed on {cfg["database"]}; verify database version and grants.')
+    # Execute through PyMySQL instead of a platform-specific mysql.exe/cmd.exe
+    # wrapper. DELIMITER is a mysql-client directive, so honor it while keeping
+    # semicolons inside stored routines intact.
+    delimiter = ';'
+    statement = []
+    with connect(area) as conn:
+        try:
+            with conn.cursor() as cursor:
+                for line in sql.splitlines():
+                    stripped = line.strip()
+                    if stripped.upper().startswith('DELIMITER '):
+                        delimiter = stripped.split(None, 1)[1]
+                        continue
+                    statement.append(line)
+                    if stripped.endswith(delimiter):
+                        command = '\n'.join(statement).strip()
+                        statement.clear()
+                        command = command[:-len(delimiter)].strip()
+                        if command:
+                            cursor.execute(command)
+                remaining = '\n'.join(statement).strip()
+                if remaining:
+                    cursor.execute(remaining)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def run_sandbox_script(filename):

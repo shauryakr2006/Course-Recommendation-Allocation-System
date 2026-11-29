@@ -246,7 +246,10 @@ def install(app):
 
     @app.errorhandler(pymysql.MySQLError)
     def db_failure(error):
-        app.logger.error('Database operation failed (%s)', type(error).__name__)
+        # Keep database details out of the browser response, but include the
+        # traceback in the Flask terminal log so setup and permission failures
+        # can be diagnosed without guessing.
+        app.logger.exception('Database operation failed (%s)', type(error).__name__)
         return 'Database unavailable. Check configuration and run portal setup.', 503
 
     @app.cli.command('setup-live')
@@ -267,8 +270,8 @@ def install(app):
     @click.password_option(confirmation_prompt=True)
     def account_command(role, identity, password):
         """Provision a local account; students must already have a verified USN/SR."""
-        if len(password) < 10:
-            raise click.ClickException('Use at least 10 characters for the local password.')
+        if not password:
+            raise click.ClickException('Password cannot be empty.')
         with db.transaction() as cur:
             sid = find_student(cur, identity) if role == 'student' else None
             if role == 'student' and sid is None:
