@@ -19,7 +19,7 @@ course_recommendation_system/
 ├── DBMS_Project_Report.docx      ← Project report
 │
 ├── sql/                          ← All SQL files live here
-│   ├── schema.sql                ← DROP + CREATE tables, views, triggers, procedures
+│   ├── schema.sql                ← Idempotent DDL (IF NOT EXISTS), triggers, procedures (preserves data)
 │   ├── dataset_10_students.sql   ← Demo cohort (10 students, used in Demo Sandbox tab)
 │   ├── dataset_100_students.sql  ← Full-scale dataset (100 students, 14 courses)
 │   ├── tests.sql                 ← Verification queries for manual inspection
@@ -439,8 +439,8 @@ switchDataset('100_students')   (app.js)
        ▼
 POST /api/reset-database  { dataset: '100_students' }   (app.py)
        │
-       ├─ execute_sql_file(sql/schema.sql)        ← DROP + recreate all tables
-       ├─ execute_sql_file(sql/dataset_100_students.sql)  ← load 100 students
+       ├─ execute_sql_file(sql/schema.sql)        ← Safe ensure tables (IF NOT EXISTS)
+       ├─ execute_sql_file(sql/dataset_100_students.sql)  ← load 100 students baseline
        └─ execute_mysql_command("CALL run_full_allocation_cycle();")
        │
        ▼

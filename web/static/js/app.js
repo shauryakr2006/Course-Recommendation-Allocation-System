@@ -218,7 +218,7 @@ async function demoAddTopStudent() {
 
 // Reset Demo to 10 Students
 async function resetDemoTo10() {
-  if (!confirm("Reset database to clean 10-student cohort baseline?")) return;
+  if (!confirm("Reset database to clean 10-student cohort baseline?\n\nWarning: This will reload the baseline data and discard any custom students added during experimentation.")) return;
   try {
     showToast("Resetting to 10 demo students...", "info");
     const res = await fetch('/api/demo/reset-10-students', { method: 'POST' });
@@ -432,8 +432,22 @@ async function refreshAllData() {
   await loadStudentsList();
 }
 
+let activeCohort = '10_students';
+
 // Switch Dataset with real-time UI loading state
 async function switchDataset(datasetType) {
+  if (datasetType !== activeCohort) {
+    const label = datasetType === '100_students' ? 'Full Scale (100 Students)' : '10 Demo Students';
+    const confirmed = confirm(
+      `Switch to ${label}?\n\nNote: This will reload the database baseline for ${label}. Any custom students added during this session will be replaced.\n\nProceed?`
+    );
+    if (!confirmed) {
+      document.getElementById('select-dataset').value = activeCohort;
+      return;
+    }
+    activeCohort = datasetType;
+  }
+
   try {
     // Show visual allocating indicator so user doesn't see stale static data
     const tbodyDemo = document.getElementById('demo-students-table-body');
@@ -484,6 +498,18 @@ async function loadOverview() {
     const res = await fetch('/api/overview');
     const data = await res.json();
     globalOverview = data;
+
+    // Sync dataset dropdown with actual student count in stored database
+    const cohortSel = document.getElementById('select-dataset');
+    if (cohortSel) {
+      if (data.counts && data.counts.students > 20) {
+        cohortSel.value = '100_students';
+        activeCohort = '100_students';
+      } else {
+        cohortSel.value = '10_students';
+        activeCohort = '10_students';
+      }
+    }
 
     document.getElementById('kpi-students').innerText = data.counts.students;
     document.getElementById('kpi-courses').innerText = data.counts.courses;
@@ -941,7 +967,8 @@ function closeModal(id) {
 // Reset Current Database
 async function resetCurrentDatabase() {
   const curDataset = document.getElementById('select-dataset').value;
-  if (!confirm(`Reset database with ${curDataset}?`)) return;
+  const label = curDataset === '100_students' ? 'Full Scale (100 Students)' : '10 Demo Students';
+  if (!confirm(`Perform baseline reset for ${label}?\n\nWarning: This will reload the baseline data and discard any custom students added during experimentation. Proceed?`)) return;
   try {
     showToast("Resetting database...", "info");
     const res = await fetch('/api/reset-database', {

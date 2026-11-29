@@ -1,10 +1,10 @@
--- Database initialization
-DROP DATABASE IF EXISTS course_recommendation_system;
-CREATE DATABASE course_recommendation_system;
+-- Persistent Database Schema Definition
+-- Uses idempotent DDL (IF NOT EXISTS / DROP ROUTINE IF EXISTS) to guarantee data is preserved.
+CREATE DATABASE IF NOT EXISTS course_recommendation_system;
 USE course_recommendation_system;
 
 -- Students table
-CREATE TABLE students (
+CREATE TABLE IF NOT EXISTS students (
     student_id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(100) NOT NULL,
     email VARCHAR(150) NOT NULL UNIQUE,
@@ -14,7 +14,7 @@ CREATE TABLE students (
 );
 
 -- Courses table
-CREATE TABLE courses (
+CREATE TABLE IF NOT EXISTS courses (
     course_id INT AUTO_INCREMENT PRIMARY KEY,
     course_code VARCHAR(20) NOT NULL UNIQUE,
     course_name VARCHAR(100) NOT NULL,
@@ -26,13 +26,13 @@ CREATE TABLE courses (
 );
 
 -- Course tags table
-CREATE TABLE course_tags (
+CREATE TABLE IF NOT EXISTS course_tags (
     tag_id INT AUTO_INCREMENT PRIMARY KEY,
     tag_name VARCHAR(50) NOT NULL UNIQUE
 );
 
 -- Course tag mapping table
-CREATE TABLE course_tag_map (
+CREATE TABLE IF NOT EXISTS course_tag_map (
     course_id INT NOT NULL,
     tag_id INT NOT NULL,
     PRIMARY KEY (course_id, tag_id),
@@ -41,7 +41,7 @@ CREATE TABLE course_tag_map (
 );
 
 -- Student tag preferences table
-CREATE TABLE student_tag_preferences (
+CREATE TABLE IF NOT EXISTS student_tag_preferences (
     student_id INT NOT NULL,
     tag_id INT NOT NULL,
     preference_rank INT NOT NULL CHECK (preference_rank > 0),
@@ -51,36 +51,30 @@ CREATE TABLE student_tag_preferences (
 );
 
 -- Student course preferences table
-CREATE TABLE student_course_preferences (
+CREATE TABLE IF NOT EXISTS student_course_preferences (
     student_id INT NOT NULL,
     course_id INT NOT NULL,
     preference_rank INT NOT NULL CHECK (preference_rank > 0),
     submitted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (student_id, course_id),
+    KEY idx_scp_course_id (course_id),
     FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE CASCADE,
     FOREIGN KEY (course_id) REFERENCES courses(course_id) ON DELETE CASCADE
 );
 
 -- Course seat allocations table
-CREATE TABLE allocations (
+CREATE TABLE IF NOT EXISTS allocations (
     allocation_id INT AUTO_INCREMENT PRIMARY KEY,
     student_id INT NOT NULL,
     course_id INT NOT NULL,
     status ENUM('ALLOTTED', 'WAITLISTED', 'REJECTED') NOT NULL,
     allocated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_student_course (student_id, course_id),
+    KEY idx_allocations_student_id (student_id),
+    KEY idx_allocations_course_id (course_id),
     FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE CASCADE,
     FOREIGN KEY (course_id) REFERENCES courses(course_id) ON DELETE CASCADE
 );
-
--- Index on student course preferences course_id
-CREATE INDEX idx_scp_course_id ON student_course_preferences(course_id);
-
--- Index on allocations student_id
-CREATE INDEX idx_allocations_student_id ON allocations(student_id);
-
--- Index on allocations course_id
-CREATE INDEX idx_allocations_course_id ON allocations(course_id);
 
 -- View for student course shortlist based on tag preferences and CGPA cutoff
 CREATE OR REPLACE VIEW v_student_shortlist AS
@@ -100,6 +94,7 @@ GROUP BY s.student_id, s.name, c.course_id, c.course_code, c.course_name
 ORDER BY s.student_id ASC, tag_preference_rank ASC;
 
 -- Trigger to validate seat capacity before inserting an allotted allocation
+DROP TRIGGER IF EXISTS trg_before_allocation_insert;
 DELIMITER //
 CREATE TRIGGER trg_before_allocation_insert
 BEFORE INSERT ON allocations
@@ -123,6 +118,7 @@ END //
 DELIMITER ;
 
 -- Trigger to increment current allocations after inserting an allotted allocation
+DROP TRIGGER IF EXISTS trg_after_allocation_insert;
 DELIMITER //
 CREATE TRIGGER trg_after_allocation_insert
 AFTER INSERT ON allocations
@@ -137,6 +133,7 @@ END //
 DELIMITER ;
 
 -- Procedure to allocate seats for a single course
+DROP PROCEDURE IF EXISTS allocate_courses;
 DELIMITER //
 CREATE PROCEDURE allocate_courses(IN p_course_id INT)
 BEGIN
@@ -192,6 +189,7 @@ END //
 DELIMITER ;
 
 -- Procedure to allocate unallotted students to the best available eligible course based on CGPA
+DROP PROCEDURE IF EXISTS allocate_unallotted_fallback;
 DELIMITER //
 CREATE PROCEDURE allocate_unallotted_fallback()
 BEGIN
@@ -238,6 +236,7 @@ END //
 DELIMITER ;
 
 -- Procedure to execute an idempotent full allocation cycle across all courses
+DROP PROCEDURE IF EXISTS run_full_allocation_cycle;
 DELIMITER //
 CREATE PROCEDURE run_full_allocation_cycle()
 BEGIN

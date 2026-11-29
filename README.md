@@ -68,16 +68,22 @@ Execute the scripts in the following exact sequence using the MySQL Command-Line
 - MySQL Server 8.0 or higher running on `localhost:3306`.
 - A database user with `ALL PRIVILEGES` (e.g., `root`).
 
-### Step 1: Initialize Database & Schema
-Drops any existing database instance, creates the schema, tables, foreign keys, cascade rules, indexes, view, triggers, and stored procedures:
+### Persistent Database Architecture & Auto-Setup
+The system stores all database records permanently on disk in MySQL 8.0.
+- When launching the web app (`start_web_app.bat`), the server automatically checks for the stored database.
+- If data already exists, **no create or insert is run**—your stored students, preferences, and allocations are preserved exactly as left.
+- Manual execution of the SQL scripts below is only required if you wish to initialize or inspect the database outside the web UI:
+
+### Step 1: Initialize Database & Schema (One-Time Setup)
+Creates the schema, tables, foreign keys, cascade rules, indexes, view, triggers, and stored procedures idempotently (`IF NOT EXISTS`):
 ```bash
-mysql -u root -p < schema.sql
+mysql -u root -p < sql/schema.sql
 ```
 
-### Step 2: Populate Sample Data
-Loads the standardized test dataset (8 students, 4 courses, 4 tags, mappings, and initial student preferences):
+### Step 2: Populate Initial Dataset (Optional Manual Seed)
+Loads the test cohort (e.g. 10 demo students):
 ```bash
-mysql -u root -p < sample_data.sql
+mysql -u root -p < sql/dataset_10_students.sql
 ```
 
 ### Step 3: Run Allocation & Inspect Demo Queries

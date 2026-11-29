@@ -707,6 +707,36 @@ def reset_database():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+def ensure_database_ready():
+    """
+    Ensures the persistent database is ready on boot WITHOUT resetting or wiping existing data.
+    - If the stored database and student records exist: preserves all stored data as-is.
+    - If the database or tables do not exist (first-time setup only): creates schema and seeds baseline.
+    """
+    try:
+        rows = execute_mysql_query("SELECT COUNT(*) AS count FROM students;", database=DB_NAME)
+        count = int(rows[0]["count"]) if rows and "count" in rows[0] else 0
+        if count > 0:
+            print(f"[Persistent DB] Stored database '{DB_NAME}' active with {count} students. Preserving all stored data.")
+            return True
+    except Exception as e:
+        print(f"[Persistent DB] Stored tables not found or database empty ({e}). Initializing first-time baseline...")
+
+    try:
+        schema_path = os.path.join(SQL_DIR, "schema.sql")
+        data_path = os.path.join(SQL_DIR, "dataset_10_students.sql")
+        execute_sql_file(schema_path)
+        execute_sql_file(data_path)
+        execute_mysql_command("CALL run_full_allocation_cycle();")
+        print(f"[Persistent DB] First-time database setup completed successfully for '{DB_NAME}'.")
+        return True
+    except Exception as init_err:
+        print(f"[Persistent DB] Warning: Failed to initialize database: {init_err}")
+        return False
+
+# Safe startup check: verify stored DB on boot without wiping data
+ensure_database_ready()
+
 if __name__ == '__main__':
     print("Starting Student Course Recommendation System Web App on http://127.0.0.1:5000")
     app.run(host='0.0.0.0', port=5000, debug=False)
