@@ -1,4 +1,78 @@
-{% extends 'base.html' %}{% block title %}Sign in{% endblock %}{% block logout %}{% endblock %}
-{% block content %}<div class="signin"><section class="intro"><p class="eyebrow">Academic affairs / Electives</p><h1>Your elective portal.</h1><p>Rank your courses, track submissions and see your allocation in one place.</p><p class="local">Use your local portal account. This is not a JEMS sign-in; never enter your JEMS password here.</p></section>
-<section class="panel"><p class="eyebrow">Account access</p><h2>Sign in</h2><form action="/login" method="post" class="stack">{{ csrf() }}<fieldset class="roles"><legend>Account type</legend>{% for value in ['student','teacher'] %}<label><input type="radio" name="role" value="{{ value }}" {% if request.form.get('role','student') == value %}checked{% endif %}> {{ value|capitalize }}</label>{% endfor %}</fieldset>
-<label>USN, SR number or teacher username<input required name="identity" autocomplete="username" autocapitalize="none" spellcheck="false" value="{{ request.form.get('identity','') }}"></label><label>Portal password<input required type="password" name="password" autocomplete="current-password"></label><button>Sign in</button></form></section></div>{% endblock %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Course Recommendation &amp; Allocation System</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="header-top">
+        <a class="logo-wrap" href="/" aria-label="Course Recommendation & Allocation System home">
+          <span class="logo-icon"><span data-icon="graduation-cap"></span></span>
+          <span class="logo-title">Elective Allocation Portal</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="site-main">
+    <div class="login-layout">
+      <div class="login-intro">
+        <p class="section-title">Academic affairs / Electives</p>
+        <h2>Welcome back</h2>
+        <p>Sign in to rank elective preferences or manage course allocation.</p>
+      </div>
+
+      <section class="card" aria-labelledby="login-title">
+        <div class="card-header">
+          <h1 id="login-title" class="modal-title">Sign in</h1>
+        </div>
+        <div class="card-body">
+          {% for category, message in get_flashed_messages(with_categories=true) %}
+            <p class="login-alert" role="alert">{{ message }}</p>
+          {% endfor %}
+
+          <form action="/login" method="post" class="space-y-4">
+            <input type="hidden" name="csrf" value="{{ session.csrf }}">
+
+            <fieldset class="login-roles">
+              <legend class="form-label">Account type</legend>
+              {% for value in ['student', 'teacher'] %}
+                <label>
+                  <input type="radio" name="role" value="{{ value }}"
+                    {% if request.form.get('role', 'student') == value %}checked{% endif %}>
+                  {{ value|capitalize }}
+                </label>
+              {% endfor %}
+            </fieldset>
+
+            <label class="form-label">
+              USN, SR number or teacher username
+              <input class="form-input" required name="identity" autocomplete="username"
+                autocapitalize="none" spellcheck="false"
+                value="{{ request.form.get('identity', '') }}">
+            </label>
+
+            <label class="form-label">
+              Portal password
+              <input class="form-input" required type="password" name="password"
+                autocomplete="current-password">
+            </label>
+
+            <button class="btn btn-primary w-full" type="submit">Sign in</button>
+          </form>
+
+          <p class="small text-muted login-note">
+            Sign in with your local portal account. This is not a JEMS sign-in; never enter your JEMS password here.
+          </p>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="{{ url_for('static', filename='js/icons.js') }}"></script>
+</body>
+</html>
