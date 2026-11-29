@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Course Recommendation & Allocation System</title>
+  <meta name="csrf-token" content="{{ session['csrf'] }}">
+  <title>Teacher Sandbox · Course Recommendation & Allocation System</title>
   <link rel="stylesheet" href="/static/css/main.css">
 </head>
 <body>
@@ -19,7 +20,8 @@
             <span data-icon="graduation-cap"></span>
           </div>
           <div>
-            <h1 class="logo-title">Course Recommendation & Allocation System</h1>
+            <h1 class="logo-title">Teacher Sandbox</h1>
+            <p class="small text-muted">Experiments and resets affect only the shared sandbox, not live allocations. <a href="/">Return to portal</a></p>
           </div>
         </div>
 

@@ -1,4 +1,29 @@
-# Student Academic Performance & Course Recommendation System
+# College elective allocation portal
+
+The Flask application opens at a **Student / Teacher login**. The live portal uses merit-order allocation; the original DBMS project remains available to teachers at `/sandbox`. The two databases and their credentials are separate. Starting Flask never initializes or resets data.
+
+## First-time setup
+
+1. Use Python 3.10+, MySQL 8.0.16+ with InnoDB, and the `mysql` command-line client. Create a virtual environment, activate it, then run `python -m pip install -r requirements.txt` from the project root. On Windows, activate with `.venv\Scripts\activate` if the environment is named `.venv`.
+2. Have the database administrator **create new empty databases** `elective_portal` and `elective_sandbox` (utf8mb4). Use distinct database users, each restricted to its own schema. Never point either at an existing college or lab database. The original `course_recommendation_system` database is not used, copied, or modified. Back up and restore-check any existing records before considering a separate, reviewed import.
+3. Set `PORTAL_DB_USER`, `PORTAL_DB_PASSWORD`, `SANDBOX_DB_USER`, `SANDBOX_DB_PASSWORD` privately in the process environment. Host defaults to `127.0.0.1:3306`; override `MYSQL_HOST`, `MYSQL_PORT`, or `MYSQL_SOCKET` as needed. `MYSQL_BIN` may specify an absolute client path. Set `PORTAL_SECRET_KEY` to a persistent random secret (generate with `python -c "import secrets; print(secrets.token_hex(32))"`). Without it a restart signs everyone out. Enable `PORTAL_HTTPS=1` when serving over HTTPS. Do not reuse any credentials from old lab versions; rotate previously exposed DB passwords.
+4. Run `python -m flask --app web.app setup-live` and `python -m flask --app web.app setup-sandbox`. These install tables/routines, not datasets. Use schema-owner credentials only for setup. Runtime live access needs SELECT/INSERT/UPDATE/DELETE on `elective_portal`; sandbox dataset resets additionally need sandbox-scoped TRUNCATE (DROP privilege) and procedure execution. Never grant sandbox users privileges on live data.
+5. From the administrator's terminal run `python -m flask --app web.app account teacher lecturer` and enter a **new local password** at the hidden prompt. Start `python -m flask --app web.app run` and visit http://127.0.0.1:5000. Use the Teacher toggle to sign in. No shared passwords or automatically privileged demo logins are installed.
+
+## Demonstrate a live cycle
+
+- As a teacher, create student records with verified USNs/SR numbers, and courses with descriptions and capacities. From the administrator's terminal run `python -m flask --app web.app account student VERIFIED_USN` for each student. Either verified identifier can be used at login. This is local authentication, **not JEMS**: no authorized integration is bundled, and no JEMS password should ever be entered.
+- Open a cycle with a future **UTC deadline** and sufficient seats. The roster, CGPAs, equal-CGPA tie draw, courses, and capacities are frozen at opening. Later directory changes apply to future cycles. Students rank every offered course, confirm submission, and may replace their ranking before the deadline. Teacher estimates use only submitted rankings; a blank estimate means there is no simulated allocation to that course yet.
+- After the deadline, confirm publication. Missing submissions block publication; extend the deadline to collect them. The allocator walks descending CGPA and, for exact ties, the frozen draw order. Each student takes their highest-ranked available seat. A course’s final cut-off is the lowest CGPA it received, even if it has spare seats; a course with no students has **no cut-off**. Repeated publication returns the same results. Use the cycle selector for reports.
+- For the original demonstrations, open **Demo sandbox** and explicitly choose Reset to load a fixture. Fixture reloads replace **sandbox data only**. The college portal does not inherit legacy fixed thresholds, fallback awards, or the 2–5-choice limit.
+
+See [implementation and test notes](./README_DOCS.md) and the [code map](./CODEBASE.md).
+
+---
+
+# Original laboratory project — sandbox reference
+
+The following describes the historical standalone lab and its SQL, **not live portal setup or policy**. For the current Flask launcher and dataset options, follow the instructions above.
 
 **Course:** 24CS520 (Database Management Systems) / 24CS58L (DBMS Laboratory)  
 **Institution:** Sri Jayachamarajendra College of Engineering (SJCE), JSS S&TU, Mysuru  
@@ -60,98 +85,6 @@ A student can be `WAITLISTED` in an oversubscribed course of higher preference a
 
 ---
 
-## 3. How to Run the SQL Scripts
+## Lab artifacts
 
-Execute the scripts in the following exact sequence using the MySQL Command-Line Client or MySQL Workbench:
-
-### Prerequisites
-- MySQL Server 8.0 or higher running on `localhost:3306`.
-- A database user with `ALL PRIVILEGES` (e.g., `root`).
-
-### Persistent Database Architecture & Auto-Setup
-The system stores all database records permanently on disk in MySQL 8.0.
-- When launching the web app (`start_web_app.bat`), the server automatically checks for the stored database.
-- If data already exists, **no create or insert is run**—your stored students, preferences, and allocations are preserved exactly as left.
-- Manual execution of the SQL scripts below is only required if you wish to initialize or inspect the database outside the web UI:
-
-### Step 1: Initialize Database & Schema (One-Time Setup)
-Creates the schema, tables, foreign keys, cascade rules, indexes, view, triggers, and stored procedures idempotently (`IF NOT EXISTS`):
-```bash
-mysql -u root -p < sql/schema.sql
-```
-
-### Step 2: Populate Initial Dataset (Optional Manual Seed)
-Loads the test cohort (e.g. 10 demo students):
-```bash
-mysql -u root -p < sql/dataset_10_students.sql
-```
-
-### Step 3: Run Allocation & Inspect Demo Queries
-Executes `CALL run_full_allocation_cycle();`, queries course allocation results joined with student details, displays seat utilization, and shows the shortlist for Student 1:
-```bash
-mysql -u root -p < demo_queries.sql
-```
-
-### Step 4: Run the Complete Test Suite
-Executes the comprehensive automated test suite (Tests A through I) validating table counts, CHECK constraints, foreign keys, boundary conditions, view correctness, trigger invariants, tie-breaking, and cascade deletes:
-```bash
-mysql -u root -p < tests.sql
-```
-
----
-
-## 4. Web Application & Interactive UI
-
-An interactive web application is included in the `web/` folder. It connects directly to the live MySQL database:
-
-- **Live Demo Sandbox (Tab 1 - 10 Students Cohort):** The primary interactive tab designed specifically for live viva presentations and laboratory examinations. Starts with a clean 10-student cohort by default:
-  - **"+ Enter New Student" Modal:** Enroll a brand new student on the fly with custom CGPA, department, tag preferences, and course choices, automatically re-running the allocation procedures and displaying instant results.
-  - **Inline CGPA Quick-Tuning (`+/- 0.1`):** Dynamically adjust any student's CGPA in single clicks to watch seat reallocations trigger in real-time.
-  - **Edit & Cascade Delete:** Modify student choices or delete a student to prove database referential integrity (`ON DELETE CASCADE`).
-  - **Pre-Configured Viva Scenarios:**
-    - *Scenario 1 (Merit Elevation):* Boost Kabir Rao from 6.80 to 8.20 to qualify for Competitive Programming.
-    - *Scenario 2 (Cutoff Boundary):* Drop Anika Joshi from 6.50 to 6.49 to trigger prerequisite cutoff rejection.
-    - *Scenario 3 (Capacity Squeeze):* Enroll a high-merit student (Priya Sharma, CGPA 9.60) into Cloud Computing to demonstrate waitlisting existing applicants.
-- **Interactive Dashboard:** Live seat capacity progress bars, KPI metric cards, and allocations table with real-time search, course filters, status filtering (`ALLOTTED`, `WAITLISTED`, `REJECTED`), and pagination.
-- **Elective Course Catalog (14 Courses):** Comprehensive course directory covering AI/ML, Cloud & Distributed Systems, Cybersecurity, Web Engineering, Big Data, and Quantum Computing, with tag specialization filters and enrolled student rosters.
-- **Student Directory & Shortlist Inspector (100 Students):** Searchable student roster with department and status filters. Select any student to inspect their declared tag interests, the dynamic output of `v_student_shortlist`, and their course choice rankings with allocation results.
-- **Allocation Engine Walkthrough:** Clear visual explanation of the multi-tier ranking hierarchy (`cgpa DESC`, `preference_rank ASC`, `submitted_at ASC`, `student_id ASC`).
-- **Live Trigger & Cutoff Playground:**
-  - *Boundary Cutoff Test:* Toggle Anika Joshi's CGPA (6.50 vs. 6.49) to demonstrate reactive view filtering live.
-  - *Trigger Capacity Guard:* One-click over-allocation attempt that triggers and displays the MySQL error (`45000: Course full: cannot allot`).
-  - *Idempotent Run:* One-click execution of `CALL run_full_allocation_cycle()`.
-- **Dataset Switcher:** Instant toggle between:
-  - **10 Demo Students Dataset:** Focused 10-student experimentation sandbox for live demonstrations.
-  - **100 Students Dataset:** 100 students, 14 specialized courses, 10 tags, 296 course preferences.
-  - **Benchmark Lab Dataset:** 8 students, 4 courses, 4 tags for official 24CS520 / 24CS58L laboratory grading.
-- **Schema & ER Diagram Viewer:** Embedded high-resolution ER diagram and table definitions.
-
-### How to Launch the Web UI
-
-Simply run one of the following:
-
-- **Option A (Double-Click):** Double-click [start_web_app.bat](file:///d:/Progress%20Playground/Development/Full%20Stack/SQL/course_recommendation_system/start_web_app.bat) in the project root.
-- **Option B (Command Line):**
-  ```bash
-  cd web
-  python app.py
-  ```
-  Then open **http://localhost:5000** in your web browser.
-
----
-
-## 5. Summary of Project Files
-
-| File | Description |
-| :--- | :--- |
-| `schema.sql` | DDL script: Database creation, 7 normalized tables, 3 performance indexes, 1 shortlist view, 2 integrity triggers, and 2 stored procedures. |
-| `dataset_10_students.sql` | Demo sandbox dataset: 10 students, 7 elective courses, 10 tags, and 17 course preferences tailored for live interactive viva experiments. |
-| `dataset_100_students.sql` | Large-scale institutional dataset: 100 students, 14 diverse elective courses, 10 categories, 278 tag preferences, and 296 course applications. |
-| `sample_data.sql` | Benchmark laboratory dataset: 8 students, 4 elective courses, 4 categorical tags, mappings, and preference rankings for strict test suite verification. |
-| `demo_queries.sql` | Demonstration script: Executes the full allocation cycle and queries allocations, course capacities, and student shortlist. |
-| `tests.sql` | Verification suite: Exhaustive tests A through I covering domain constraints, boundary values, trigger mechanics, idempotency, tie-breaking, and cascade operations. |
-| `web/app.py` | Flask backend: REST APIs connecting directly to the live MySQL 8.0 server for real-time interactivity. |
-| `web/templates/index.html` | Frontend UI: Modern Tailwind CSS application with course catalog, 100-student directory, search, pagination, and trigger playground. |
-| `start_web_app.bat` | One-click launcher: Launches the web app and opens the browser to `http://localhost:5000`. |
-| `er_diagram.svg` / `er_diagram.png` | Complete Entity-Relationship diagram illustrating entities, primary/foreign keys, attributes, and $1:N$ relationships. |
-| `DBMS_Project_Report.docx` | Comprehensive formal laboratory mini-project report formatted for academic submission. |
+The sandbox keeps the [10-student fixture](./sql/dataset_10_students.sql), [100-student fixture](./sql/dataset_100_students.sql), course catalog, student explorer, interactive scenarios, seat metrics, schema viewer and database triggers. The [eight-student benchmark](./sql/sample_data.sql), [demonstration queries](./sql/demo_queries.sql), [tests](./sql/tests.sql), [project report](./DBMS_Project_Report.docx) and [ER diagram](./er_diagram.png) describe the original lab, not the live portal. The two UI reset choices are 10 and 100 students.

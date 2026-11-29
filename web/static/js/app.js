@@ -3,6 +3,19 @@
    All application logic. No external dependencies.
    ============================================================ */
 
+function sandboxFetch(url, options = {}) {
+  if (options.method === 'POST') {
+    const token = document.querySelector('meta[name="csrf-token"]').content;
+    options = {...options, headers: {...options.headers, 'X-CSRF-Token': token}};
+  }
+  return fetch(url, options);
+}
+
+function escapeHTML(value) {
+  const entities = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
+  return String(value).replace(/[&<>"']/g, char => entities[char]);
+}
+
 let globalOverview = null;
 let globalCourses = [];
 let globalTags = [];
@@ -18,6 +31,21 @@ let allocCurrentPage = 1;
 const allocPageSize = 15;
 
 document.addEventListener('DOMContentLoaded', async () => {
+  document.getElementById('demo-students-table-body').addEventListener('click', event => {
+    const button = event.target.closest('[data-edit-student], [data-delete-student]');
+    if (!button) return;
+    if (button.hasAttribute('data-edit-student')) return openEditStudentModal(button.dataset.editStudent);
+    const student = demoStudents.find(s => String(s.student_id) === button.dataset.deleteStudent);
+    if (student) deleteDemoStudent(student.student_id, student.name);
+  });
+  document.getElementById('course-tag-filters').addEventListener('click', event => {
+    const button = event.target.closest('[data-filter-tag]');
+    if (button) filterCoursesByTag(button.dataset.filterTag);
+  });
+  document.addEventListener('click', event => {
+    const row = event.target.closest('[data-select-student]');
+    if (row) selectStudent(Number(row.dataset.selectStudent));
+  });
   await loadTags();
   await loadCoursesCatalog();
   await loadOverview();
@@ -28,13 +56,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 async function loadTags() {
   try {
-    const res = await fetch('/api/tags');
+    const res = await sandboxFetch('/api/tags');
     globalTags = await res.json();
     const container = document.getElementById('add-tag-checkboxes');
     container.innerHTML = globalTags.map(t => `
       <label class="tag-checkbox-label">
-        <input type="checkbox" name="add_tags" value="${t.tag_id}">
-        <span>${t.tag_name}</span>
+        <input type="checkbox" name="add_tags" value="${escapeHTML(t.tag_id)}">
+        <span>${escapeHTML(t.tag_name)}</span>
       </label>
     `).join('');
   } catch (e) {
@@ -48,7 +76,7 @@ function populateCourseDropdowns() {
     const isOpt = dd.id.includes('3');
     dd.innerHTML = (isOpt ? `<option value="">-- Optional Choice 3 --</option>` : '') +
       globalCourses.map(c => `
-        <option value="${c.course_id}">${c.course_code} - ${c.course_name} (Min ${c.min_cgpa_required})</option>
+        <option value="${escapeHTML(c.course_id)}">${escapeHTML(c.course_code)} - ${escapeHTML(c.course_name)} (Min ${escapeHTML(c.min_cgpa_required)})</option>
       `).join('');
   });
 }
@@ -58,7 +86,7 @@ function populateCourseDropdowns() {
 // =========================================================================
 async function loadDemoStudents() {
   try {
-    const res = await fetch('/api/demo/students');
+    const res = await sandboxFetch('/api/demo/students');
     demoStudents = await res.json();
     renderDemoCohort();
   } catch (e) {
@@ -78,30 +106,30 @@ function renderDemoCohort() {
   tbody.innerHTML = demoStudents.map(s => {
     const isAllotted = s.allotted_status === 'ALLOTTED';
     const outcomeBadge = isAllotted
-      ? `<span class="badge badge-allotted"><span class="dot dot-green"></span>ALLOTTED: ${s.allotted_course}</span>`
+      ? `<span class="badge badge-allotted"><span class="dot dot-green"></span>ALLOTTED: ${escapeHTML(s.allotted_course)}</span>`
       : `<span class="badge badge-unallotted"><span class="dot dot-grey"></span>UNALLOTTED</span>`;
 
     const choicesList = s.course_preferences.map(cp => {
       let cls = 'choice-badge choice-allotted';
       if (cp.alloc_status === 'WAITLISTED') cls = 'choice-badge choice-waitlisted';
       if (cp.alloc_status === 'REJECTED') cls = 'choice-badge choice-rejected';
-      return `<span class="${cls}">#${cp.preference_rank} ${cp.course_code} <span class="choice-status">(${cp.alloc_status.slice(0,4)})</span></span>`;
+      return `<span class="${cls}">#${escapeHTML(cp.preference_rank)} ${escapeHTML(cp.course_code)} <span class="choice-status">(${escapeHTML(cp.alloc_status.slice(0,4))})</span></span>`;
     }).join(' ');
 
     return `
       <tr class="trow-hover">
         <td class="td-pad">
           <div class="student-cell">
-            <div class="avatar avatar-sm">${s.name.split(' ').map(n=>n[0]).join('')}</div>
+            <div class="avatar avatar-sm">${escapeHTML(s.name.split(' ').map(n=>n[0]).join(''))}</div>
             <div>
-              <h4 class="student-name">${s.name}</h4>
-              <p class="student-sub">${s.department}</p>
+              <h4 class="student-name">${escapeHTML(s.name)}</h4>
+              <p class="student-sub">${escapeHTML(s.department)}</p>
             </div>
           </div>
         </td>
         <td class="td-pad">
           <div class="cgpa-cell">
-            <span class="mono font-bold cgpa-val">${s.cgpa}</span>
+            <span class="mono font-bold cgpa-val">${escapeHTML(s.cgpa)}</span>
           </div>
         </td>
         <td class="td-pad">
@@ -109,11 +137,11 @@ function renderDemoCohort() {
         </td>
         <td class="td-pad">
           <div>${outcomeBadge}</div>
-          ${s.allocation_reason ? `<div class="small text-muted" style="margin-top:0.25rem;font-size:0.67rem;line-height:1.35;max-width:240px">${s.allocation_reason}</div>` : ''}
+          ${s.allocation_reason ? `<div class="small text-muted" style="margin-top:0.25rem;font-size:0.67rem;line-height:1.35;max-width:240px">${escapeHTML(s.allocation_reason)}</div>` : ''}
         </td>
         <td class="td-pad td-right">
-          <button onclick="openEditStudentModal(${s.student_id})" class="btn btn-xs btn-ghost">✎ Edit</button>
-          <button onclick="deleteDemoStudent(${s.student_id}, '${s.name}')" class="btn btn-xs btn-danger" title="Delete">🗑</button>
+          <button data-edit-student="${escapeHTML(s.student_id)}" class="btn btn-xs btn-ghost">✎ Edit</button>
+          <button data-delete-student="${escapeHTML(s.student_id)}" class="btn btn-xs btn-danger" title="Delete">🗑</button>
         </td>
       </tr>
     `;
@@ -131,29 +159,29 @@ function renderDemoCourseBars() {
     const isFull = parseInt(c.current_allocations) >= parseInt(c.max_allocations);
     const barCls = isFull ? 'bar-full' : 'bar-ok';
     const badgeCls = isFull ? 'badge-status-full' : 'badge-status-ok';
-    const badgeText = isFull ? 'FULL' : `${c.seats_remaining} left`;
+    const badgeText = isFull ? 'FULL' : `${escapeHTML(c.seats_remaining)} left`;
 
     return `
       <div class="course-bar-card">
         <div class="course-bar-header">
           <div>
-            <span class="course-bar-code">${c.course_code}</span>
-            <span class="course-bar-name" title="${c.course_name}">${c.course_name}</span>
+            <span class="course-bar-code">${escapeHTML(c.course_code)}</span>
+            <span class="course-bar-name" title="${escapeHTML(c.course_name)}">${escapeHTML(c.course_name)}</span>
           </div>
           <span class="badge ${badgeCls}">${badgeText}</span>
         </div>
         <div>
           <div class="bar-label-row">
-            <span>Allocated: <strong>${c.current_allocations}</strong> / ${c.max_allocations}</span>
-            <span>${c.fill_pct}%</span>
+            <span>Allocated: <strong>${escapeHTML(c.current_allocations)}</strong> / ${escapeHTML(c.max_allocations)}</span>
+            <span>${escapeHTML(c.fill_pct)}%</span>
           </div>
           <div class="progress-track">
-            <div class="progress-bar ${barCls}" style="width: ${c.fill_pct}%"></div>
+            <div class="progress-bar ${barCls}" style="width: ${Number(c.fill_pct)}%"></div>
           </div>
         </div>
         <div class="bar-footer">
-          <span>Min CGPA: <strong>${c.min_cgpa_required}</strong></span>
-          <span>${c.credits} Credits</span>
+          <span>Min CGPA: <strong>${escapeHTML(c.min_cgpa_required)}</strong></span>
+          <span>${escapeHTML(c.credits)} Credits</span>
         </div>
       </div>
     `;
@@ -164,7 +192,7 @@ function renderDemoCourseBars() {
 async function quickTuneCGPA(studentId, currentCgpa, delta) {
   const newCgpa = Math.max(0.0, Math.min(10.0, parseFloat((currentCgpa + delta).toFixed(2))));
   try {
-    const res = await fetch('/api/update-cgpa', {
+    const res = await sandboxFetch('/api/update-cgpa', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ student_id: studentId, cgpa: newCgpa })
@@ -172,7 +200,7 @@ async function quickTuneCGPA(studentId, currentCgpa, delta) {
     const data = await res.json();
     if (data.success) {
       showToast(data.message, "success");
-      await fetch('/api/run-cycle', { method: 'POST' });
+      await sandboxFetch('/api/run-cycle', { method: 'POST' });
       await refreshAllData();
     }
   } catch (e) {
@@ -193,7 +221,7 @@ async function demoDropAnika() {
 // Scenario 3: Add Top Student
 async function demoAddTopStudent() {
   try {
-    const res = await fetch('/api/demo/add-student', {
+    const res = await sandboxFetch('/api/demo/add-student', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -221,7 +249,7 @@ async function resetDemoTo10() {
   if (!confirm("Reset database to clean 10-student cohort baseline?\n\nWarning: This will reload the baseline data and discard any custom students added during experimentation.")) return;
   try {
     showToast("Resetting to 10 demo students...", "info");
-    const res = await fetch('/api/demo/reset-10-students', { method: 'POST' });
+    const res = await sandboxFetch('/api/demo/reset-10-students', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
       showToast(data.message, "success");
@@ -249,8 +277,8 @@ function renderPreferenceRows(modalType, selectedCourseIds = []) {
       <select class="form-select select-course-dropdown flex-1 ${modalType}-course-select" required>
         <option value="">-- Select Elective --</option>
         ${globalCourses.map(c => `
-          <option value="${c.course_id}" ${String(c.course_id) === String(cid) ? 'selected' : ''}>
-            ${c.course_code} - ${c.course_name} (Min ${c.min_cgpa_required})
+          <option value="${escapeHTML(c.course_id)}" ${String(c.course_id) === String(cid) ? 'selected' : ''}>
+            ${escapeHTML(c.course_code)} - ${escapeHTML(c.course_name)} (Min ${escapeHTML(c.min_cgpa_required)})
           </option>
         `).join('')}
       </select>
@@ -331,7 +359,7 @@ async function submitAddStudent(e) {
   }
 
   try {
-    const res = await fetch('/api/demo/add-student', {
+    const res = await sandboxFetch('/api/demo/add-student', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, semester, department, cgpa, tag_ids, course_ids })
@@ -387,7 +415,7 @@ async function submitEditStudent(e) {
   }
 
   try {
-    const res = await fetch('/api/demo/update-student', {
+    const res = await sandboxFetch('/api/demo/update-student', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ student_id, name, cgpa, department, course_ids })
@@ -409,7 +437,7 @@ async function submitEditStudent(e) {
 async function deleteDemoStudent(studentId, name) {
   if (!confirm(`Delete student "${name}"? This also tests ON DELETE CASCADE referential cleanup!`)) return;
   try {
-    const res = await fetch('/api/demo/delete-student', {
+    const res = await sandboxFetch('/api/demo/delete-student', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ student_id: studentId })
@@ -470,7 +498,7 @@ async function switchDataset(datasetType) {
     if (kpiPlaced) kpiPlaced.innerText = 'Allocating...';
 
     showToast("Reallocating seats for selected dataset...", "info");
-    const res = await fetch('/api/reset-database', {
+    const res = await sandboxFetch('/api/reset-database', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dataset: datasetType })
@@ -495,7 +523,7 @@ async function switchDataset(datasetType) {
 // Load Overview
 async function loadOverview() {
   try {
-    const res = await fetch('/api/overview');
+    const res = await sandboxFetch('/api/overview');
     const data = await res.json();
     globalOverview = data;
 
@@ -528,7 +556,7 @@ async function loadOverview() {
     const cFilter = document.getElementById('filter-course');
     const currVal = cFilter.value;
     cFilter.innerHTML = `<option value="ALL">All Electives</option>` + data.courses.map(c =>
-      `<option value="${c.course_code}">${c.course_code} (${c.course_name.split(' ')[0]})</option>`
+      `<option value="${escapeHTML(c.course_code)}">${escapeHTML(c.course_code)} (${escapeHTML(c.course_name.split(' ')[0])})</option>`
     ).join('');
     cFilter.value = currVal;
 
@@ -536,7 +564,7 @@ async function loadOverview() {
     const container = document.getElementById('course-cards-container');
     container.innerHTML = data.courses.map(c => {
       const isFull = parseInt(c.current_allocations) >= parseInt(c.max_allocations);
-      const badgeText = isFull ? 'FULL (0 LEFT)' : `${c.seats_remaining} SEATS LEFT`;
+      const badgeText = isFull ? 'FULL (0 LEFT)' : `${escapeHTML(c.seats_remaining)} SEATS LEFT`;
       const barCls = isFull ? 'bar-full' : 'bar-ok';
       const badgeCls = isFull ? 'badge-status-full' : 'badge-status-ok';
 
@@ -544,23 +572,23 @@ async function loadOverview() {
         <div class="kpi-card hover-shadow">
           <div class="kpi-card-header">
             <div>
-              <span class="course-code-label">${c.course_code}</span>
-              <h4 class="course-name-label" title="${c.course_name}">${c.course_name}</h4>
+              <span class="course-code-label">${escapeHTML(c.course_code)}</span>
+              <h4 class="course-name-label" title="${escapeHTML(c.course_name)}">${escapeHTML(c.course_name)}</h4>
             </div>
             <span class="badge ${badgeCls}">${badgeText}</span>
           </div>
           <div>
             <div class="bar-label-row">
-              <span>Seats: ${c.current_allocations} / ${c.max_allocations}</span>
-              <span>${c.fill_pct}%</span>
+              <span>Seats: ${escapeHTML(c.current_allocations)} / ${escapeHTML(c.max_allocations)}</span>
+              <span>${escapeHTML(c.fill_pct)}%</span>
             </div>
             <div class="progress-track">
-              <div class="progress-bar ${barCls}" style="width: ${c.fill_pct}%"></div>
+              <div class="progress-bar ${barCls}" style="width: ${Number(c.fill_pct)}%"></div>
             </div>
           </div>
           <div class="bar-footer">
-            <span>Min CGPA: <strong>${c.min_cgpa_required}</strong></span>
-            <span>Credits: ${c.credits}</span>
+            <span>Min CGPA: <strong>${escapeHTML(c.min_cgpa_required)}</strong></span>
+            <span>Credits: ${escapeHTML(c.credits)}</span>
           </div>
         </div>
       `;
@@ -575,7 +603,7 @@ async function loadOverview() {
 // Load Course Catalog
 async function loadCoursesCatalog() {
   try {
-    const res = await fetch('/api/courses');
+    const res = await sandboxFetch('/api/courses');
     globalCourses = await res.json();
     document.getElementById('nav-courses-count').innerText = globalCourses.length;
 
@@ -586,7 +614,7 @@ async function loadCoursesCatalog() {
     tagFilterContainer.innerHTML =
       `<button onclick="filterCoursesByTag('ALL')" class="tag-filter-btn ${currentCourseTagFilter==='ALL' ? 'active' : ''}">All (${globalCourses.length})</button>` +
       Array.from(allTags).map(t =>
-        `<button onclick="filterCoursesByTag('${t}')" class="tag-filter-btn ${currentCourseTagFilter===t ? 'active' : ''}">${t}</button>`
+        `<button data-filter-tag="${escapeHTML(t)}" class="tag-filter-btn ${currentCourseTagFilter===t ? 'active' : ''}">${escapeHTML(t)}</button>`
       ).join('');
 
     renderCoursesCatalog();
@@ -614,21 +642,21 @@ function renderCoursesCatalog() {
       <div class="catalog-card hover-shadow">
         <div class="catalog-card-header">
           <div>
-            <span class="course-dept-label">${c.course_code} • ${c.department}</span>
-            <h3 class="catalog-course-name">${c.course_name}</h3>
+            <span class="course-dept-label">${escapeHTML(c.course_code)} • ${escapeHTML(c.department)}</span>
+            <h3 class="catalog-course-name">${escapeHTML(c.course_name)}</h3>
           </div>
           <span class="badge ${isFull ? 'badge-status-full' : 'badge-status-ok'}">
-            ${c.current_allocations} / ${c.max_allocations} Seats
+            ${escapeHTML(c.current_allocations)} / ${escapeHTML(c.max_allocations)} Seats
           </span>
         </div>
 
         <div class="tag-row">
-          ${c.tags.map(t => `<span class="tag-pill">${t}</span>`).join('')}
+          ${c.tags.map(t => `<span class="tag-pill">${escapeHTML(t)}</span>`).join('')}
         </div>
 
         <div class="catalog-meta-grid">
-          <div>Credits: <strong>${c.credits}</strong></div>
-          <div>Min CGPA: <strong>${c.min_cgpa_required}</strong></div>
+          <div>Credits: <strong>${escapeHTML(c.credits)}</strong></div>
+          <div>Min CGPA: <strong>${escapeHTML(c.min_cgpa_required)}</strong></div>
         </div>
 
         <div class="catalog-enrolled-section">
@@ -641,8 +669,8 @@ function renderCoursesCatalog() {
               ? `<p class="text-muted italic small">No students allotted yet</p>`
               : enrolled.map((s, idx) => `
                   <div class="enrolled-row">
-                    <span>${idx+1}. ${s.name}</span>
-                    <span class="mono font-bold cgpa-label">${s.cgpa}</span>
+                    <span>${idx+1}. ${escapeHTML(s.name)}</span>
+                    <span class="mono font-bold cgpa-label">${escapeHTML(s.cgpa)}</span>
                   </div>
                 `).join('')
             }
@@ -656,7 +684,7 @@ function renderCoursesCatalog() {
 // Load Allocations Table
 async function loadAllocations() {
   try {
-    const res = await fetch('/api/allocations');
+    const res = await sandboxFetch('/api/allocations');
     allAllocations = await res.json();
     applyAllocFilters();
   } catch (e) {
@@ -708,16 +736,16 @@ function renderAllocationsPage() {
 
       return `
         <tr class="trow-hover">
-          <td class="td-pad mono text-muted small">#${a.allocation_id}</td>
+          <td class="td-pad mono text-muted small">#${escapeHTML(a.allocation_id)}</td>
           <td class="td-pad">
-            <span class="font-bold">${a.course_code}</span>
-            <span class="text-muted small block">${a.course_name}</span>
+            <span class="font-bold">${escapeHTML(a.course_code)}</span>
+            <span class="text-muted small block">${escapeHTML(a.course_name)}</span>
           </td>
-          <td class="td-pad font-semibold">${a.student_name}</td>
-          <td class="td-pad mono font-bold">${a.cgpa}</td>
-          <td class="td-pad text-muted">Choice #${a.student_choice_rank}</td>
-          <td class="td-pad"><span class="badge ${badge}">${a.status}</span></td>
-          <td class="td-pad mono text-muted small">${a.allocated_at}</td>
+          <td class="td-pad font-semibold">${escapeHTML(a.student_name)}</td>
+          <td class="td-pad mono font-bold">${escapeHTML(a.cgpa)}</td>
+          <td class="td-pad text-muted">Choice #${escapeHTML(a.student_choice_rank)}</td>
+          <td class="td-pad"><span class="badge ${badge}">${escapeHTML(a.status)}</span></td>
+          <td class="td-pad mono text-muted small">${escapeHTML(a.allocated_at)}</td>
         </tr>
       `;
     }).join('');
@@ -745,7 +773,7 @@ function changeAllocPage(page) {
 // Load Students Roster
 async function loadStudentsList() {
   try {
-    const res = await fetch('/api/students');
+    const res = await sandboxFetch('/api/students');
     allStudents = await res.json();
     document.getElementById('nav-students-count').innerText = allStudents.length;
     renderStudentsRoster();
@@ -789,18 +817,18 @@ function renderStudentsRoster() {
     const isSelected = s.student_id == selectedStudentId;
     const isAllotted = s.allotted_status === 'ALLOTTED';
     const badge = isAllotted
-      ? `<span class="badge badge-allotted small">${s.allotted_course}</span>`
+      ? `<span class="badge badge-allotted small">${escapeHTML(s.allotted_course)}</span>`
       : `<span class="badge badge-unallotted small">Unallotted</span>`;
 
     return `
-      <div onclick="selectStudent(${s.student_id})" class="stu-list-item ${isSelected ? 'selected' : ''}">
+      <div data-select-student="${escapeHTML(s.student_id)}" class="stu-list-item ${isSelected ? 'selected' : ''}">
         <div class="student-cell">
           <div class="avatar avatar-sm ${isSelected ? 'avatar-selected' : ''}">
-            ${s.name.split(' ').map(n=>n[0]).join('')}
+            ${escapeHTML(s.name.split(' ').map(n=>n[0]).join(''))}
           </div>
           <div>
-            <h4 class="student-name">${s.name}</h4>
-            <p class="student-sub">${s.department} • CGPA <strong>${s.cgpa}</strong></p>
+            <h4 class="student-name">${escapeHTML(s.name)}</h4>
+            <p class="student-sub">${escapeHTML(s.department)} • CGPA <strong>${escapeHTML(s.cgpa)}</strong></p>
           </div>
         </div>
         <div>${badge}</div>
@@ -814,7 +842,7 @@ async function selectStudent(studentId) {
   renderStudentsRoster();
 
   try {
-    const res = await fetch(`/api/student/${studentId}`);
+    const res = await sandboxFetch(`/api/student/${studentId}`);
     const data = await res.json();
     const p = data.profile;
 
@@ -825,7 +853,7 @@ async function selectStudent(studentId) {
 
     const tagContainer = document.getElementById('stu-tag-badges');
     tagContainer.innerHTML = data.tag_preferences.map(t =>
-      `<span class="tag-pref-badge">#${t.preference_rank} ${t.tag_name}</span>`
+      `<span class="tag-pref-badge">#${escapeHTML(t.preference_rank)} ${escapeHTML(t.tag_name)}</span>`
     ).join('');
 
     const isAllotted = data.allotted_course && data.allotted_course !== 'UNALLOTTED';
@@ -834,7 +862,7 @@ async function selectStudent(studentId) {
     if (isAllotted) {
       statusBadge.innerText = 'ALLOTTED';
       statusBadge.className = 'badge badge-allotted';
-      document.getElementById('stu-allotted-course-text').innerHTML = `Allotted: <strong>${data.allotted_course}</strong>`;
+      document.getElementById('stu-allotted-course-text').innerHTML = `Allotted: <strong>${escapeHTML(data.allotted_course)}</strong>`;
     } else {
       statusBadge.innerText = 'UNALLOTTED';
       statusBadge.className = 'badge badge-unallotted';
@@ -855,9 +883,9 @@ async function selectStudent(studentId) {
     } else {
       sBody.innerHTML = data.shortlist.map(s => `
         <tr class="trow-hover">
-          <td class="td-pad font-bold">${s.course_code}</td>
-          <td class="td-pad">${s.course_name}</td>
-          <td class="td-pad"><span class="badge badge-teal">Tag Priority #${s.tag_preference_rank}</span></td>
+          <td class="td-pad font-bold">${escapeHTML(s.course_code)}</td>
+          <td class="td-pad">${escapeHTML(s.course_name)}</td>
+          <td class="td-pad"><span class="badge badge-teal">Tag Priority #${escapeHTML(s.tag_preference_rank)}</span></td>
           <td class="td-pad text-success font-semibold small">✓ Meets Cutoff</td>
         </tr>
       `).join('');
@@ -871,14 +899,14 @@ async function selectStudent(studentId) {
 
       return `
         <tr class="trow-hover">
-          <td class="td-pad font-bold" style="color:var(--indigo)">Choice #${cp.preference_rank}</td>
+          <td class="td-pad font-bold" style="color:var(--indigo)">Choice #${escapeHTML(cp.preference_rank)}</td>
           <td class="td-pad">
-            <span class="font-bold">${cp.course_code}</span>
-            <span class="text-muted small block">${cp.course_name}</span>
+            <span class="font-bold">${escapeHTML(cp.course_code)}</span>
+            <span class="text-muted small block">${escapeHTML(cp.course_name)}</span>
           </td>
-          <td class="td-pad mono text-muted">${cp.min_cgpa_required}</td>
-          <td class="td-pad mono text-muted small">${cp.submitted_at}</td>
-          <td class="td-pad"><span class="badge ${badge}">${cp.allocation_status || 'PENDING'}</span></td>
+          <td class="td-pad mono text-muted">${escapeHTML(cp.min_cgpa_required)}</td>
+          <td class="td-pad mono text-muted small">${escapeHTML(cp.submitted_at)}</td>
+          <td class="td-pad"><span class="badge ${badge}">${escapeHTML(cp.allocation_status || 'PENDING')}</span></td>
         </tr>
       `;
     }).join('');
@@ -895,7 +923,7 @@ async function runAllocationCycle() {
   btn.innerHTML = `<span class="spinner"></span><span>Allocating...</span>`;
 
   try {
-    const res = await fetch('/api/run-cycle', { method: 'POST' });
+    const res = await sandboxFetch('/api/run-cycle', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
       showToast("Allocation cycle executed successfully! Results updated.", "success");
@@ -915,7 +943,7 @@ async function runAllocationCycle() {
 // Boundary Test: Anika CGPA
 async function setAnikaCGPA(cgpa) {
   try {
-    const res = await fetch('/api/update-cgpa', {
+    const res = await sandboxFetch('/api/update-cgpa', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ student_id: 8, cgpa: cgpa })
@@ -925,7 +953,7 @@ async function setAnikaCGPA(cgpa) {
       document.getElementById('anika-cur-cgpa').innerText = cgpa.toFixed(2);
       document.getElementById('anika-shortlist-count').innerText = data.shortlist_count;
       showToast(data.message, "success");
-      await fetch('/api/run-cycle', { method: 'POST' });
+      await sandboxFetch('/api/run-cycle', { method: 'POST' });
       await refreshAllData();
     }
   } catch (e) {
@@ -936,7 +964,7 @@ async function setAnikaCGPA(cgpa) {
 // Trigger Test Modal
 async function testTriggerModal() {
   try {
-    const res = await fetch('/api/test-trigger', {
+    const res = await sandboxFetch('/api/test-trigger', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ course_id: 2 })
@@ -971,7 +999,7 @@ async function resetCurrentDatabase() {
   if (!confirm(`Perform baseline reset for ${label}?\n\nWarning: This will reload the baseline data and discard any custom students added during experimentation. Proceed?`)) return;
   try {
     showToast("Resetting database...", "info");
-    const res = await fetch('/api/reset-database', {
+    const res = await sandboxFetch('/api/reset-database', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ dataset: curDataset })
