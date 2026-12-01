@@ -18,6 +18,34 @@ CREATE TABLE IF NOT EXISTS courses (
     capacity INT NOT NULL CHECK (capacity > 0)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS portal_tags (
+    tag_id INT AUTO_INCREMENT PRIMARY KEY,
+    tag_name VARCHAR(50) NOT NULL UNIQUE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS portal_course_tag_map (
+    course_id INT NOT NULL,
+    tag_id INT NOT NULL,
+    PRIMARY KEY (course_id, tag_id),
+    FOREIGN KEY (course_id) REFERENCES courses(course_id) ON DELETE CASCADE,
+    FOREIGN KEY (tag_id) REFERENCES portal_tags(tag_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS portal_course_eligibility (
+    course_id INT PRIMARY KEY,
+    min_cgpa_required DECIMAL(4,2) NOT NULL DEFAULT 0 CHECK (min_cgpa_required BETWEEN 0 AND 10),
+    FOREIGN KEY (course_id) REFERENCES courses(course_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS portal_student_tag_preferences (
+    student_id INT NOT NULL,
+    tag_id INT NOT NULL,
+    preference_rank INT NOT NULL CHECK (preference_rank > 0),
+    PRIMARY KEY (student_id, tag_id),
+    FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE CASCADE,
+    FOREIGN KEY (tag_id) REFERENCES portal_tags(tag_id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS accounts (
     account_id INT AUTO_INCREMENT PRIMARY KEY,
     role ENUM('student','teacher') NOT NULL,

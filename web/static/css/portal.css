@@ -117,6 +117,50 @@
 .portal-page .fields {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.portal-page .record-grid > div {
+  min-width: 0;
+}
+.portal-page .record-heading,
+.portal-page .record-pagination {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+  justify-content: space-between;
+}
+.portal-page .record-heading {
+  align-items: flex-start;
+  margin-bottom: .6rem;
+}
+.portal-page .record-heading h3,
+.portal-page .record-heading p,
+.portal-page .record-pagination p {
+  margin-bottom: .35rem;
+}
+.portal-page .record-add,
+.portal-page .record-edit {
+  border: 0;
+  padding: 0;
+}
+.portal-page .record-add summary,
+.portal-page .record-edit summary {
+  white-space: nowrap;
+}
+.portal-page .record-search {
+  display: block;
+  margin: .6rem 0;
+  max-width: 24rem;
+}
+.portal-page .record-pagination {
+  margin-top: .5rem;
+}
+.portal-page .record-pagination > div {
+  display: flex;
+  gap: .4rem;
+}
+.portal-page table[data-record-table] {
+  min-width: 34rem;
+}
 .portal-page .fields {
   margin: .8rem 0;
 }

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="{{ session['csrf'] }}">
-  <title>Teacher Sandbox · Course Recommendation & Allocation System</title>
+  <title>Legacy Allocation Mode · Course Recommendation & Allocation System</title>
   <link rel="stylesheet" href="/static/css/main.css">
 </head>
 <body>
@@ -20,8 +20,8 @@
             <span data-icon="graduation-cap"></span>
           </div>
           <div>
-            <h1 class="logo-title">Teacher Sandbox</h1>
-            <p class="small text-muted">Experiments and resets affect only the shared sandbox, not live allocations. <a href="/">Return to portal</a></p>
+            <h1 class="logo-title">Legacy Allocation Mode</h1>
+            <p class="small text-muted">Legacy experiments use namespaced tables in the portal database and do not change live cycle records. <a href="/">Return to cycle allocation</a></p>
           </div>
         </div>
 
@@ -30,7 +30,7 @@
           <div class="dataset-selector">
             <span class="dataset-label">Cohort:</span>
             <select id="select-dataset" onchange="switchDataset(this.value)">
-              <option value="10_students">10 Demo Students (Sandbox)</option>
+              <option value="10_students">10 Demo Students (Legacy)</option>
               <option value="100_students">100 Students (Full Curriculum)</option>
             </select>
           </div>
@@ -51,7 +51,7 @@
       <!-- MAIN TABS NAVIGATION (Clean 5 tabs) -->
       <nav class="nav-tabs">
         <button onclick="switchTab('tab-demo')" id="nav-tab-demo" class="nav-tab active">
-          <span data-icon="test-tube"></span><span>Demo Sandbox</span>
+          <span data-icon="test-tube"></span><span>Legacy Demo</span>
         </button>
         <button onclick="switchTab('tab-dashboard')" id="nav-tab-dashboard" class="nav-tab">
           <span data-icon="chart-donut"></span><span>Allocations & Metrics</span>
@@ -84,10 +84,10 @@
       <div class="demo-top-bar">
         <div>
           <div class="flex items-center gap-2 mb-1">
-            <span class="demo-pill">Interactive Sandbox</span>
+            <span class="demo-pill">Interactive Legacy Mode</span>
             <span class="small text-muted">10 Students Cohort</span>
           </div>
-          <h2 class="font-bold text-slate-900" style="font-size:1.25rem;letter-spacing:-0.02em;">Interactive Allocation Sandbox</h2>
+          <h2 class="font-bold text-slate-900" style="font-size:1.25rem;letter-spacing:-0.02em;">Interactive Allocation Demo</h2>
           <p class="demo-subtitle mt-1">
             Adjust candidate CGPAs or enter new students to observe real-time procedural seat allocations.
           </p>

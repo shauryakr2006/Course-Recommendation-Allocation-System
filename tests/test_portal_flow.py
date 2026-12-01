@@ -1,4 +1,4 @@
-"""Opt-in HTTP/DB acceptance test. Use freshly provisioned, disposable schemas only."""
+"""Opt-in HTTP/DB acceptance test. Use a freshly provisioned, disposable portal database only."""
 import os
 import secrets
 import unittest
@@ -12,11 +12,9 @@ from web.app import app
 @unittest.skipUnless(os.getenv('ELECTIVE_DISPOSABLE_TEST') == '1', 'requires empty disposable DBs')
 class PortalFlow(unittest.TestCase):
     def test_publish_and_reset_isolation(self):
-        for area in ('live', 'sandbox'):
-            with db.transaction(area) as cur:
-                cur.execute('SELECT COUNT(*) AS n FROM students')
-                self.assertEqual(cur.fetchone()['n'], 0, 'Fresh disposable schemas required')
         with db.transaction() as cur:
+            cur.execute('SELECT COUNT(*) AS n FROM students')
+            self.assertEqual(cur.fetchone()['n'], 0, 'Fresh disposable portal schema required')
             cur.execute('SELECT COUNT(*) AS n FROM accounts')
             self.assertEqual(cur.fetchone()['n'], 0)
         password = secrets.token_urlsafe(16)
@@ -57,7 +55,8 @@ class PortalFlow(unittest.TestCase):
         for i, client in enumerate(students, 1):
             login(client, 'student', f'R{i}')
             self.assertEqual(client.get('/').status_code, 200)
-            for path in ['/api/teacher/dashboard', '/api/courses', '/api/student/1', '/sandbox']:
+            for path in ['/api/teacher/dashboard', '/api/courses', '/api/student/1',
+                         '/api/overview', '/teacher/lab', '/sandbox']:
                 self.assertEqual(client.get(path).status_code, 403)
             self.assertEqual(post(client, '/teacher/finalize', cycle_id=cid).status_code, 403)
             post(client, '/preferences', cycle_id=cid, course_id=ranked, confirmation='yes', student_id=100-i)

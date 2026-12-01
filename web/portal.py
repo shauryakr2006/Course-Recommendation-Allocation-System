@@ -2,8 +2,9 @@
 import hashlib
 import os
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
 
 import click
 import pymysql
@@ -17,6 +18,7 @@ else:
     import cycles, db
 
 bp = Blueprint('portal', __name__)
+IST = ZoneInfo('Asia/Kolkata')
 DUMMY_HASH = generate_password_hash(secrets.token_urlsafe(24))
 
 
@@ -47,9 +49,16 @@ def number(key):
 
 def deadline():
     try:
-        return datetime.strptime(request.form.get('deadline', ''), '%Y-%m-%dT%H:%M')
+        local = datetime.strptime(request.form.get('deadline', ''), '%Y-%m-%dT%H:%M')
+        return local.replace(tzinfo=IST).astimezone(timezone.utc).replace(tzinfo=None)
     except ValueError:
-        raise ValueError('Enter a valid deadline in UTC.') from None
+        raise ValueError('Enter a valid deadline in IST.') from None
+
+
+def ist_time(value, fmt='%Y-%m-%d %H:%M'):
+    if value is None:
+        return ''
+    return value.replace(tzinfo=timezone.utc).astimezone(IST).strftime(fmt)
 
 
 def find_student(cur, identity):
@@ -105,12 +114,53 @@ def home():
         state = cycles.dashboard(cur, student_id=sid, cycle_id=cid)
         if g.account['role'] == 'student':
             cur.execute('SELECT name,usn,sr,cgpa,department,semester FROM students WHERE student_id=%s', (sid,))
-            context = dict(student=cur.fetchone(), state=state)
+            student = cur.fetchone()
+            cur.execute('SELECT tag_id,tag_name FROM portal_tags ORDER BY tag_name')
+            tags = cur.fetchall()
+            cur.execute(
+                'SELECT t.tag_id,t.tag_name,p.preference_rank '
+                'FROM portal_student_tag_preferences p '
+                'JOIN portal_tags t ON t.tag_id=p.tag_id '
+                'WHERE p.student_id=%s ORDER BY p.preference_rank,t.tag_name',
+                (sid,),
+            )
+            tag_preferences = cur.fetchall()
+            cur.execute(
+                'SELECT c.course_id,c.course_code,c.course_name,c.description,c.capacity,'
+                'e.min_cgpa_required,MIN(p.preference_rank) AS tag_preference_rank,'
+                "GROUP_CONCAT(DISTINCT t.tag_name ORDER BY t.tag_name SEPARATOR ', ') AS matched_tags "
+                'FROM students s '
+                'JOIN portal_student_tag_preferences p ON p.student_id=s.student_id '
+                'JOIN portal_tags t ON t.tag_id=p.tag_id '
+                'JOIN portal_course_tag_map m ON m.tag_id=t.tag_id '
+                'JOIN courses c ON c.course_id=m.course_id '
+                'JOIN portal_course_eligibility e ON e.course_id=c.course_id '
+                'WHERE s.student_id=%s AND s.cgpa>=e.min_cgpa_required '
+                'GROUP BY c.course_id,c.course_code,c.course_name,c.description,c.capacity,e.min_cgpa_required '
+                "ORDER BY tag_preference_rank,c.course_code",
+                (sid,),
+            )
+            shortlist = cur.fetchall()
+            context = dict(student=student, state=state, tags=tags,
+                           tag_preferences=tag_preferences, shortlist=shortlist)
             return jsonify(context) if is_api() else render_template('student.html', **context)
         cur.execute('SELECT student_id,name,usn,sr,cgpa,department,semester FROM students ORDER BY name')
         students = cur.fetchall()
-        cur.execute('SELECT * FROM courses ORDER BY course_code')
-        context = dict(students=students, courses=cur.fetchall(), state=state)
+        cur.execute(
+            'SELECT c.*,COALESCE(e.min_cgpa_required,0) AS min_cgpa_required '
+            'FROM courses c LEFT JOIN portal_course_eligibility e ON e.course_id=c.course_id '
+            'ORDER BY c.course_code'
+        )
+        courses = cur.fetchall()
+        cur.execute('SELECT tag_id,tag_name FROM portal_tags ORDER BY tag_name')
+        tags = cur.fetchall()
+        cur.execute('SELECT course_id,tag_id FROM portal_course_tag_map')
+        course_tags = {}
+        for row in cur.fetchall():
+            course_tags.setdefault(row['course_id'], []).append(row['tag_id'])
+        for course in courses:
+            course['tag_ids'] = course_tags.get(course['course_id'], [])
+        context = dict(students=students, courses=courses, tags=tags, state=state)
         return jsonify(context) if is_api() else render_template('teacher.html', **context)
 
 
@@ -125,6 +175,32 @@ def preferences():
     with db.transaction() as cur:
         cycles.submit(cur, number('cycle_id'), g.account['student_id'], order)
     flash('Your ranked preferences have been saved.', 'success')
+    return redirect(url_for('portal.home'))
+
+
+@bp.post('/student/tags')
+def student_tags():
+    raw_ids = request.form.getlist('tag_id')
+    try:
+        tag_ids = [int(value) for value in raw_ids]
+    except ValueError:
+        raise ValueError('Invalid interest tag.') from None
+    if len(tag_ids) != len(set(tag_ids)):
+        raise ValueError('Choose each interest tag only once.')
+
+    with db.transaction() as cur:
+        cur.execute('SELECT tag_id FROM portal_tags')
+        valid_ids = {row['tag_id'] for row in cur.fetchall()}
+        if not set(tag_ids).issubset(valid_ids):
+            raise ValueError('Choose a valid interest tag.')
+        sid = g.account['student_id']
+        cur.execute('DELETE FROM portal_student_tag_preferences WHERE student_id=%s', (sid,))
+        if tag_ids:
+            cur.executemany(
+                'INSERT INTO portal_student_tag_preferences(student_id,tag_id,preference_rank) VALUES(%s,%s,%s)',
+                [(sid, tag_id, rank) for rank, tag_id in enumerate(sorted(tag_ids), 1)],
+            )
+    flash('Your interest filters have been saved.', 'success')
     return redirect(url_for('portal.home'))
 
 
@@ -157,11 +233,41 @@ def student_record():
 @bp.post('/teacher/course')
 def course_record():
     args = (text('course_code', 20), text('course_name', 100), text('description', 2000), number('capacity'))
+    try:
+        min_cgpa = Decimal(request.form.get('min_cgpa_required', ''))
+        if not min_cgpa.is_finite() or not 0 <= min_cgpa <= 10 or min_cgpa != min_cgpa.quantize(Decimal('0.01')):
+            raise ValueError
+    except (ValueError, InvalidOperation):
+        raise ValueError('Minimum CGPA must be 0–10 with at most two decimal places.') from None
+    try:
+        tag_ids = [int(value) for value in request.form.getlist('tag_id')]
+    except ValueError:
+        raise ValueError('Invalid course interest tag.') from None
+    if len(tag_ids) != len(set(tag_ids)):
+        raise ValueError('Choose each course interest tag only once.')
+
     with db.transaction() as cur:
+        cur.execute('SELECT tag_id FROM portal_tags')
+        valid_tag_ids = {row['tag_id'] for row in cur.fetchall()}
+        if not set(tag_ids).issubset(valid_tag_ids):
+            raise ValueError('Choose valid course interest tags.')
         if request.form.get('course_id'):
-            cur.execute('UPDATE courses SET course_code=%s,course_name=%s,description=%s,capacity=%s WHERE course_id=%s', args+(number('course_id'),))
+            course_id = number('course_id')
+            cur.execute('UPDATE courses SET course_code=%s,course_name=%s,description=%s,capacity=%s WHERE course_id=%s', args+(course_id,))
         else:
             cur.execute('INSERT INTO courses(course_code,course_name,description,capacity) VALUES(%s,%s,%s,%s)', args)
+            course_id = cur.lastrowid
+        cur.execute(
+            'INSERT INTO portal_course_eligibility(course_id,min_cgpa_required) VALUES(%s,%s) '
+            'ON DUPLICATE KEY UPDATE min_cgpa_required=VALUES(min_cgpa_required)',
+            (course_id, min_cgpa),
+        )
+        cur.execute('DELETE FROM portal_course_tag_map WHERE course_id=%s', (course_id,))
+        if tag_ids:
+            cur.executemany(
+                'INSERT INTO portal_course_tag_map(course_id,tag_id) VALUES(%s,%s)',
+                [(course_id, tag_id) for tag_id in sorted(tag_ids)],
+            )
     flash('Course saved. Published cycle offerings are unchanged.', 'success')
     return redirect(url_for('portal.home'))
 
@@ -174,11 +280,22 @@ def open_cycle():
     return redirect(url_for('portal.home'))
 
 
+@bp.post('/teacher/deadline')
 @bp.post('/teacher/extend')
-def extend_cycle():
+def update_cycle_deadline():
     with db.transaction() as cur:
-        cycles.extend_cycle(cur, number('cycle_id'), deadline())
-    flash('Deadline extended.', 'success')
+        cycles.update_deadline(cur, number('cycle_id'), deadline())
+    flash('Cycle deadline updated.', 'success')
+    return redirect(url_for('portal.home'))
+
+
+@bp.post('/teacher/delete-cycle')
+def delete_cycle():
+    if request.form.get('confirmation') != 'yes':
+        raise ValueError('Confirm before deleting this cycle and its records.')
+    with db.transaction() as cur:
+        cycles.delete_cycle(cur, number('cycle_id'))
+    flash('Cycle and its demo records deleted.', 'success')
     return redirect(url_for('portal.home'))
 
 
@@ -197,6 +314,7 @@ def install(app):
                       SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
                       SESSION_COOKIE_SECURE=os.getenv('PORTAL_HTTPS') == '1',
                       PERMANENT_SESSION_LIFETIME=timedelta(hours=4), MAX_CONTENT_LENGTH=1024*1024)
+    app.jinja_env.filters['ist'] = ist_time
     app.register_blueprint(bp)
 
     @app.before_request
@@ -216,7 +334,7 @@ def install(app):
                     return jsonify(error='Authentication required'), 401
                 return redirect(url_for('portal.login'))
             g.account = account
-            if request.endpoint == 'portal.preferences':
+            if request.endpoint in ('portal.preferences', 'portal.student_tags'):
                 if account['role'] != 'student':
                     abort(403)
             elif request.endpoint not in ('portal.home', 'portal.logout') or request.path == '/api/teacher/dashboard':
@@ -252,34 +370,52 @@ def install(app):
         app.logger.exception('Database operation failed (%s)', type(error).__name__)
         return 'Database unavailable. Check configuration and run portal setup.', 503
 
-    @app.cli.command('setup-live')
-    def setup_live():
-        """Install live tables and additive sample records."""
-        db.run_script('live', 'portal.sql')
-        db.run_script('live', 'portal_sample_data.sql')
-        click.echo('Live schema and sample data ready.')
-
-    @app.cli.command('setup-sandbox')
-    def setup_sandbox():
-        """Install lab routines and seed an empty sandbox with the 100-student demo."""
-        db.run_sandbox_script('schema.sql')
-        with db.transaction('sandbox') as cur:
+    def install_legacy_mode():
+        db.run_legacy_script('schema.sql')
+        with db.transaction() as cur:
             cur.execute(
                 'SELECT '
-                '(SELECT COUNT(*) FROM allocations) AS allocations, '
-                '(SELECT COUNT(*) FROM student_course_preferences) AS course_preferences, '
-                '(SELECT COUNT(*) FROM student_tag_preferences) AS tag_preferences, '
-                '(SELECT COUNT(*) FROM course_tag_map) AS course_tag_map, '
-                '(SELECT COUNT(*) FROM course_tags) AS course_tags, '
-                '(SELECT COUNT(*) FROM courses) AS courses, '
-                '(SELECT COUNT(*) FROM students) AS students'
+                '(SELECT COUNT(*) FROM lab_allocations) AS allocations, '
+                '(SELECT COUNT(*) FROM lab_student_course_preferences) AS course_preferences, '
+                '(SELECT COUNT(*) FROM lab_student_tag_preferences) AS tag_preferences, '
+                '(SELECT COUNT(*) FROM lab_course_tag_map) AS course_tag_map, '
+                '(SELECT COUNT(*) FROM lab_course_tags) AS course_tags, '
+                '(SELECT COUNT(*) FROM lab_courses) AS courses, '
+                '(SELECT COUNT(*) FROM lab_students) AS students'
             )
             has_data = any(cur.fetchone().values())
         if has_data:
-            click.echo('Sandbox schema ready; existing sandbox data was preserved.')
-            return
-        db.run_sandbox_script('dataset_100_students.sql')
-        click.echo('Sandbox schema and 100-student preference demo ready.')
+            return False
+        db.run_legacy_script('dataset_100_students.sql')
+        return True
+
+    @app.cli.command('setup-live')
+    def setup_live():
+        """Install the portal, tag shortlist, and legacy allocation mode."""
+        db.run_script('live', 'portal.sql')
+        db.run_script('live', 'portal_sample_data.sql')
+        seeded_legacy = install_legacy_mode()
+        click.echo('Live schema and sample data ready.')
+        click.echo('Legacy mode seeded with 100 students.' if seeded_legacy
+                   else 'Existing legacy-mode data was preserved.')
+
+    @app.cli.command('migrate-sandbox')
+    def migrate_sandbox():
+        """Copy existing legacy sandbox rows into empty lab_* tables in elective_portal."""
+        db.run_legacy_script('schema.sql')
+        try:
+            counts = db.migrate_legacy_data()
+        except RuntimeError as error:
+            raise click.ClickException(str(error)) from error
+        migrated_rows = sum(counts.values())
+        click.echo(f'Migrated {migrated_rows} legacy rows into elective_portal.')
+
+    @app.cli.command('setup-sandbox')
+    def setup_sandbox():
+        """Compatibility command: install legacy-mode tables in the portal database."""
+        seeded_legacy = install_legacy_mode()
+        click.echo('Legacy mode seeded with 100 students.' if seeded_legacy
+                   else 'Existing legacy-mode data was preserved.')
 
     @app.cli.command('account')
     @click.argument('role', type=click.Choice(['student','teacher']))

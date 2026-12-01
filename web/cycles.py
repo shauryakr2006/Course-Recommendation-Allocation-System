@@ -16,7 +16,7 @@ def _now(cur):
 
 def _deadline(deadline, now):
     if not isinstance(deadline, datetime) or deadline.tzinfo is not None or deadline <= now:
-        raise ValueError('Provide a future UTC deadline.')
+        raise ValueError('Provide a future deadline in IST.')
 
 
 def _lock(cur, cycle_id):
@@ -62,12 +62,24 @@ def open_cycle(cur, deadline):
     return cid
 
 
-def extend_cycle(cur, cycle_id, deadline):
+def update_deadline(cur, cycle_id, deadline):
     cycle = _lock(cur, cycle_id)
     _deadline(deadline, _now(cur))
-    if cycle['status'] != 'open' or deadline <= cycle['deadline']:
-        raise ValueError('Only an unpublished cycle can be extended to a later deadline.')
+    if cycle['status'] != 'open':
+        raise ValueError('Only an unpublished cycle deadline can be changed.')
     cur.execute('UPDATE cycles SET deadline=%s WHERE cycle_id=%s', (deadline, cycle_id))
+    return cycle_id
+
+
+def delete_cycle(cur, cycle_id):
+    # Serialize with cycle creation so an open cycle cannot appear mid-delete.
+    cur.execute('SELECT guard_id FROM cycle_guard WHERE guard_id=1 FOR UPDATE')
+    if not cur.fetchone():
+        raise RuntimeError('Live portal setup is incomplete.')
+    _lock(cur, cycle_id)
+    for table in ('cycle_results', 'cycle_choices', 'cycle_students', 'cycle_courses'):
+        cur.execute(f'DELETE FROM {table} WHERE cycle_id=%s', (cycle_id,))
+    cur.execute('DELETE FROM cycles WHERE cycle_id=%s', (cycle_id,))
     return cycle_id
 
 
@@ -147,7 +159,7 @@ def finalize(cur, cycle_id):
     _capacity(roster, courses)
     missing = sum(s['submitted_at'] is None for s in roster)
     if missing:
-        raise ValueError(f'{missing} student(s) still need to submit. Extend the deadline to collect rankings.')
+        raise ValueError(f'{missing} student(s) still need to submit. Change the deadline to collect rankings.')
     awards, cutoffs = allocate(roster, courses, rankings)
     cur.executemany('INSERT INTO cycle_results (cycle_id,student_id,course_id,preference_rank,explanation) '
                     'VALUES (%s,%s,%s,%s,%s)', [(cycle_id, a['student_id'], a['course_id'],

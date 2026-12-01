@@ -4,42 +4,43 @@ from flask import Flask, g, jsonify, render_template, request
 
 if __package__:
     from . import portal
-    from .db import connect, run_sandbox_script
+    from .db import connect, namespace_legacy_sql, run_legacy_script
 else:
     import portal
-    from db import connect, run_sandbox_script
+    from db import connect, namespace_legacy_sql, run_legacy_script
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
 portal.install(app)
 
 
-def sandbox_connection():
-    if 'sandbox_db' not in g:
-        g.sandbox_db = connect('sandbox')
-    return g.sandbox_db
+def legacy_connection():
+    if 'legacy_db' not in g:
+        g.legacy_db = connect('live')
+    return g.legacy_db
 
 
 @app.teardown_appcontext
-def close_sandbox_connection(_error):
-    connection = g.pop('sandbox_db', None)
+def close_legacy_connection(_error):
+    connection = g.pop('legacy_db', None)
     if connection is not None:
         connection.close()  # Closing also rolls back any uncommitted edits.
 
 
 def execute_mysql_query(sql, params=None):
-    with sandbox_connection().cursor() as cursor:
-        cursor.execute(sql, params)
+    with legacy_connection().cursor() as cursor:
+        cursor.execute(namespace_legacy_sql(sql), params)
         # The legacy mysql -B API returned text columns, including the literal NULL.
         return [{key: 'NULL' if value is None else str(value) for key, value in row.items()}
                 for row in cursor.fetchall()]
 
 
 def execute_mysql_command(sql, params=None):
-    with sandbox_connection().cursor() as cursor:
-        cursor.execute(sql, params)
+    with legacy_connection().cursor() as cursor:
+        cursor.execute(namespace_legacy_sql(sql), params)
         return cursor.lastrowid
 
 
+@app.route('/teacher/lab')
 @app.route('/sandbox')
 def index():
     return render_template('index.html')
@@ -65,7 +66,7 @@ def status():
             "alloc_count": int(active_counts.get("alloc_count", 0))
         })
     except Exception:
-        return jsonify({"status": "error", "message": "Sandbox database operation failed"}), 500
+        return jsonify({"status": "error", "message": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/overview')
 def overview():
@@ -121,7 +122,7 @@ def overview():
             "status_summary": status_summary
         })
     except Exception:
-        return jsonify({"error": "Sandbox database operation failed"}), 500
+        return jsonify({"error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/students')
 def get_students():
@@ -166,7 +167,7 @@ def get_students():
 
         return jsonify(students)
     except Exception:
-        return jsonify({"error": "Sandbox database operation failed"}), 500
+        return jsonify({"error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/student/<int:student_id>')
 def get_student_details(student_id):
@@ -244,7 +245,7 @@ def get_student_details(student_id):
             "allocation_reason": allocation_reason
         })
     except Exception:
-        return jsonify({"error": "Sandbox database operation failed"}), 500
+        return jsonify({"error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/courses')
 def get_courses():
@@ -284,7 +285,7 @@ def get_courses():
 
         return jsonify(courses)
     except Exception:
-        return jsonify({"error": "Sandbox database operation failed"}), 500
+        return jsonify({"error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/tags')
 def get_tags():
@@ -292,7 +293,7 @@ def get_tags():
         tags = execute_mysql_query("SELECT tag_id, tag_name FROM course_tags ORDER BY tag_id ASC;")
         return jsonify(tags)
     except Exception:
-        return jsonify({"error": "Sandbox database operation failed"}), 500
+        return jsonify({"error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/allocations')
 def get_allocations():
@@ -336,7 +337,7 @@ def get_allocations():
         """, params)
         return jsonify(allocations)
     except Exception:
-        return jsonify({"error": "Sandbox database operation failed"}), 500
+        return jsonify({"error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/run-cycle', methods=['POST'])
 def run_cycle():
@@ -350,7 +351,7 @@ def run_cycle():
             ORDER BY c.course_code ASC, a.status ASC;
         """)
         courses = execute_mysql_query("SELECT course_code, current_allocations, max_allocations FROM courses;")
-        sandbox_connection().commit()
+        legacy_connection().commit()
         return jsonify({
             "success": True,
             "message": "Full allocation cycle completed successfully (Idempotent run)",
@@ -359,7 +360,7 @@ def run_cycle():
             "allocations": allocations
         })
     except Exception:
-        return jsonify({"success": False, "error": "Sandbox database operation failed"}), 500
+        return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 def compute_allocation_explanation(student_id, allotted_course_code):
     """Explains which final parameter or rule secured or determined the student's allocation."""
@@ -452,7 +453,7 @@ def get_demo_students():
 
         return jsonify(students)
     except Exception:
-        return jsonify({"error": "Sandbox database operation failed"}), 500
+        return jsonify({"error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/demo/add-student', methods=['POST'])
 def add_demo_student():
@@ -505,14 +506,14 @@ def add_demo_student():
             FROM students s WHERE s.student_id = %s;
         """, (new_sid, new_sid, new_sid))[0]
 
-        sandbox_connection().commit()
+        legacy_connection().commit()
         return jsonify({
             "success": True,
             "message": f"Successfully enrolled student {name} and recalculated allocations!",
             "student": student_outcome
         })
     except Exception:
-        return jsonify({"success": False, "error": "Sandbox database operation failed"}), 500
+        return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/demo/update-student', methods=['POST'])
 def update_demo_student():
@@ -559,14 +560,14 @@ def update_demo_student():
             FROM students s WHERE s.student_id = %s;
         """, (student_id, student_id, student_id))[0]
 
-        sandbox_connection().commit()
+        legacy_connection().commit()
         return jsonify({
             "success": True,
             "message": f"Updated {name} (CGPA {cgpa:.2f}) and refreshed allocations!",
             "student": outcome
         })
     except Exception:
-        return jsonify({"success": False, "error": "Sandbox database operation failed"}), 500
+        return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/demo/delete-student', methods=['POST'])
 def delete_demo_student():
@@ -576,25 +577,25 @@ def delete_demo_student():
         student_id = int(data.get("student_id"))
         execute_mysql_command("DELETE FROM students WHERE student_id = %s;", (student_id,))
         execute_mysql_command("CALL run_full_allocation_cycle();")
-        sandbox_connection().commit()
+        legacy_connection().commit()
         return jsonify({
             "success": True,
             "message": f"Student #{student_id} deleted (referential cascade verified) and allocation updated!"
         })
     except Exception:
-        return jsonify({"success": False, "error": "Sandbox database operation failed"}), 500
+        return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/demo/reset-10-students', methods=['POST'])
 def reset_10_students():
     """Resets the database to the 10 demo students benchmark."""
     try:
-        run_sandbox_script("dataset_10_students.sql")
+        run_legacy_script("dataset_10_students.sql")
         return jsonify({
             "success": True,
             "message": "Database reset to the 10 Demo Students baseline!"
         })
     except Exception:
-        return jsonify({"success": False, "error": "Sandbox database operation failed"}), 500
+        return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/update-cgpa', methods=['POST'])
 def update_cgpa():
@@ -610,7 +611,7 @@ def update_cgpa():
         shortlist = execute_mysql_query("SELECT * FROM v_student_shortlist WHERE student_id = %s;", (student_id,))
         student = execute_mysql_query("SELECT student_id, name, cgpa FROM students WHERE student_id = %s;", (student_id,))[0]
         
-        sandbox_connection().commit()
+        legacy_connection().commit()
         return jsonify({
             "success": True,
             "student": student,
@@ -619,7 +620,7 @@ def update_cgpa():
             "message": f"Updated {student['name']} CGPA to {new_cgpa}. Shortlist now contains {len(shortlist)} courses."
         })
     except Exception:
-        return jsonify({"success": False, "error": "Sandbox database operation failed"}), 500
+        return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/test-trigger', methods=['POST'])
 def test_trigger():
@@ -653,9 +654,9 @@ def test_trigger():
                 "explanation": f"When course capacity reaches max_allocations ({max_a}/{max_a}), inserting an ALLOTTED row raises SQLSTATE 45000 with message 'Course full: cannot allot', guaranteeing database-tier integrity."
             })
         finally:
-            sandbox_connection().rollback()
+            legacy_connection().rollback()
     except Exception:
-        return jsonify({"success": False, "error": "Sandbox database operation failed"}), 500
+        return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/reset-database', methods=['POST'])
 def reset_database():
@@ -671,14 +672,15 @@ def reset_database():
         else:
             return jsonify({"success": False, "error": "Unknown dataset"}), 400
 
-        run_sandbox_script(filename)
+        run_legacy_script(filename)
         return jsonify({
             "success": True,
             "dataset": dataset_type,
             "message": msg
         })
     except Exception:
-        return jsonify({"success": False, "error": "Sandbox database operation failed"}), 500
+        app.logger.exception('Legacy dataset reset failed')
+        return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 if __name__ == '__main__':
     app.run()

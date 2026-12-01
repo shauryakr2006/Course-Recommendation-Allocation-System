@@ -57,6 +57,51 @@ for (const form of document.querySelectorAll('form[method="post"]')) {
     }
   });
 }
+
+for (const recordSet of document.querySelectorAll('[data-record-set]')) {
+  const search = recordSet.querySelector('[data-record-search]');
+  const table = recordSet.querySelector('[data-record-table]');
+  const status = recordSet.querySelector('[data-record-status]');
+  const previous = recordSet.querySelector('[data-record-prev]');
+  const next = recordSet.querySelector('[data-record-next]');
+  const emptyMessage = table.querySelector('[data-record-empty]');
+  const rows = Array.from(table.querySelectorAll('[data-record-row]'));
+  const pageSize = Number(table.dataset.pageSize) || 10;
+  const label = table.dataset.recordLabel || 'records';
+  let page = 0;
+
+  function renderRecords() {
+    const query = search.value.trim().toLocaleLowerCase();
+    const matchingRows = rows.filter(row => row.dataset.search.includes(query));
+    const pageCount = Math.max(1, Math.ceil(matchingRows.length / pageSize));
+    page = Math.min(page, pageCount - 1);
+    const start = page * pageSize;
+    const visibleRows = new Set(matchingRows.slice(start, start + pageSize));
+
+    for (const row of rows) row.hidden = !visibleRows.has(row);
+    emptyMessage.hidden = rows.length === 0 || matchingRows.length > 0;
+    status.textContent = matchingRows.length
+      ? `${start + 1}–${Math.min(start + pageSize, matchingRows.length)} of ${matchingRows.length} ${label}`
+      : `No matching ${label}.`;
+    previous.disabled = page === 0;
+    next.disabled = page >= pageCount - 1;
+  }
+
+  search.addEventListener('input', () => {
+    page = 0;
+    renderRecords();
+  });
+  previous.addEventListener('click', () => {
+    page -= 1;
+    renderRecords();
+  });
+  next.addEventListener('click', () => {
+    page += 1;
+    renderRecords();
+  });
+  renderRecords();
+}
+
 window.addEventListener('pageshow', () => {
   for (const form of document.querySelectorAll('form[aria-busy]')) {
     form.removeAttribute('aria-busy');

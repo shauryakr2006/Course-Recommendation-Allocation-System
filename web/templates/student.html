@@ -2,6 +2,7 @@
 {% block title %}Student dashboard{% endblock %}
 {% block nav %}
   <a class="nav-tab" href="#profile">Profile</a>
+  <a class="nav-tab" href="#interests">Interest filters</a>
   <a class="nav-tab" href="#preferences">Preferences</a>
   <a class="nav-tab" href="#allocation">Allocation</a>
 {% endblock %}
@@ -30,17 +31,46 @@
     {% endif %}
   </section>
 
+  <section id="interests" class="panel">
+    <p class="eyebrow">01 / Course discovery</p>
+    <h2>Interest tags and shortlist</h2>
+    <p>Choose tags to see courses that match your interests and meet their CGPA threshold. This shortlist is a discovery aid; the live cycle still requires you to rank every offered course.</p>
+    {% set selected_tags = tag_preferences|map(attribute='tag_id')|list %}
+    <form method="post" action="/student/tags" class="fields">
+      {{ csrf() }}
+      {% for tag in tags %}
+        <label class="check"><input type="checkbox" name="tag_id" value="{{ tag.tag_id }}" {% if tag.tag_id in selected_tags %}checked{% endif %}> {{ tag.tag_name }}</label>
+      {% else %}
+        <p>No interest tags are available.</p>
+      {% endfor %}
+      {% if tags %}<div class="wide"><button>Save interest filters</button></div>{% endif %}
+    </form>
+    <h3>Eligible matching courses</h3>
+    <div class="cards">
+      {% for c in shortlist %}
+        <article>
+          <p class="eyebrow">{{ c.course_code }} · {{ c.matched_tags }}</p>
+          <h4>{{ c.course_name }}</h4>
+          <p>{{ c.description }}</p>
+          <small>{{ c.capacity }} seats · minimum CGPA {{ c.min_cgpa_required }}</small>
+        </article>
+      {% else %}
+        <p>Select one or more tags to see matching courses.</p>
+      {% endfor %}
+    </div>
+  </section>
+
   <section id="preferences" class="panel">
-    <p class="eyebrow">01 / Preferences</p>
+    <p class="eyebrow">02 / Preferences</p>
     <h2>Course ranking</h2>
     {% if not cycle %}
       <p>No elective cycle is available yet.</p>
     {% else %}
       <p>Cycle {{ cycle.cycle_id }} <span class="badge">{{ 'Finalized' if cycle.status == 'finalized' else ('Deadline passed' if cycle.expired else 'Open') }}</span></p>
-      <p>Deadline: <strong>{{ cycle.deadline }} UTC</strong></p>
+      <p>Deadline: <strong>{{ cycle.deadline|ist }} IST</strong></p>
       <p>Allocation follows descending cycle CGPA. For equal CGPAs, the lower lottery number goes first. The draw is fixed when the cycle opens; submitting earlier does not break a tie.{% if state.student and state.student.tie_draw is defined and state.student.tie_draw is not none %} Your lottery number: <strong>{{ state.student.tie_draw }}</strong>.{% endif %}</p>
       {% if state.submitted_at %}
-        <p class="notice">Preferences submitted: {{ state.submitted_at }} UTC.</p>
+        <p class="notice">Preferences submitted: {{ state.submitted_at|ist }} IST.</p>
       {% else %}
         <p class="notice">No preferences submitted for this cycle.</p>
       {% endif %}
@@ -102,7 +132,7 @@
   </section>
 
   <section id="allocation" class="panel">
-    <p class="eyebrow">02 / Outcome</p>
+    <p class="eyebrow">03 / Outcome</p>
     <h2>My allocation</h2>
     {% set r = state.result %}
     {% if r and r.course_id %}
