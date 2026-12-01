@@ -37,7 +37,7 @@
 
           <button onclick="runAllocationCycle()" id="btn-run-cycle" class="btn btn-success">
             <span data-icon="play"></span>
-            <span>Run Allocation</span>
+            <span>Finalize Allocation</span>
           </button>
 
           <button onclick="resetCurrentDatabase()" title="Reset active dataset" class="btn btn-ghost">
@@ -89,19 +89,19 @@
           </div>
           <h2 class="font-bold text-slate-900" style="font-size:1.25rem;letter-spacing:-0.02em;">Interactive Allocation Demo</h2>
           <p class="demo-subtitle mt-1">
-            Adjust candidate CGPAs or enter new students to observe real-time procedural seat allocations.
+            Update merit records and full course rankings during the preference window; publish results after it closes.
           </p>
         </div>
 
         <div class="demo-actions">
-          <button onclick="openAddStudentModal()" class="btn btn-success">
+          <button onclick="openAddStudentModal()" id="btn-add-demo-student" class="btn btn-success">
             <span data-icon="user-plus"></span>
             <span>+ Enter New Student</span>
           </button>
 
-          <button onclick="runAllocationCycle()" class="btn btn-primary">
+          <button onclick="runAllocationCycle()" id="btn-run-cycle-demo" class="btn btn-primary">
             <span data-icon="arrows-cw"></span>
-            <span>Re-run Cycle</span>
+            <span>Finalize Allocation</span>
           </button>
 
           <button onclick="resetDemoTo10()" class="btn btn-ghost">
@@ -109,6 +109,25 @@
             <span>Reset Demo</span>
           </button>
         </div>
+      </div>
+
+      <div class="card card-body space-y-3">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <h3 class="font-bold text-slate-900">Preference submission window</h3>
+            <p id="allocation-window-status" class="small text-muted">Loading window status…</p>
+          </div>
+          <span class="badge" id="allocation-window-badge">OPEN</span>
+        </div>
+        <div class="flex items-end gap-3">
+          <label class="form-label" for="allocation-deadline">Deadline (IST)
+            <input id="allocation-deadline" type="datetime-local" class="form-input">
+          </label>
+          <button type="button" onclick="saveAllocationDeadline()" class="btn btn-ghost">Set / reopen window</button>
+        </div>
+        <p class="small text-muted">Students must rank every offered course once. Final allocation is available after the deadline. Equal CGPAs are ordered by ascending student ID; this stable tie-break is not a CGPA difference.</p>
+        <div class="notice" role="status"><strong>PREDICTED / ESTIMATED cut-offs.</strong> These use complete submitted rankings, current CGPAs and seat capacities. They are advisory only and can change until the window closes and final allocation is published. Final cut-offs are calculated from actual allocations.</div>
+        <p id="allocation-estimate-status" class="small text-muted" aria-live="polite"></p>
       </div>
 
       <!-- Quick Viva Scenarios -->
@@ -125,16 +144,16 @@
               <span>1. Merit Elevation</span>
               <span data-icon="arrow-up-right"></span>
             </div>
-            <p class="scenario-desc">Boost Kabir to 8.20 &rarr; Allots 24CS570</p>
+            <p class="scenario-desc">Boost Kabir to 8.20 &rarr; changes predicted merit position</p>
           </button>
 
           <!-- Scenario 2 -->
           <button onclick="demoDropAnika()" class="scenario-btn scenario-rose">
             <div class="scenario-title">
-              <span>2. Cutoff Boundary</span>
+              <span>2. Merit Order Shift</span>
               <span data-icon="arrow-dn-right"></span>
             </div>
-            <p class="scenario-desc">Drop Anika to 6.49 &rarr; Rejects 24CS551</p>
+            <p class="scenario-desc">Drop Anika to 6.49 &rarr; moves her later in merit order</p>
           </button>
 
           <!-- Scenario 3 -->
@@ -143,7 +162,7 @@
               <span>3. Capacity Squeeze</span>
               <span data-icon="users"></span>
             </div>
-            <p class="scenario-desc">Add Priya (9.60) &rarr; Squeezes Cloud</p>
+            <p class="scenario-desc">Add Priya (9.60) &rarr; changes predicted seat outcomes</p>
           </button>
         </div>
       </div>
@@ -241,20 +260,20 @@
 
         <div class="kpi-card">
           <div class="kpi-card-header">
-            <span class="kpi-label">Waitlisted</span>
+            <span class="kpi-label">Complete rankings</span>
             <span data-icon="clock" class="kpi-icon" style="color:var(--amber)"></span>
           </div>
           <div id="kpi-waitlisted" class="kpi-value kpi-value-amber">1</div>
-          <span class="kpi-sub">Queue Applications</span>
+          <span class="kpi-sub">All courses ranked once</span>
         </div>
 
         <div class="kpi-card">
           <div class="kpi-card-header">
-            <span class="kpi-label">Rejected</span>
+            <span class="kpi-label">Incomplete rankings</span>
             <span data-icon="x-circle" class="kpi-icon" style="color:var(--rose)"></span>
           </div>
           <div id="kpi-rejected" class="kpi-value kpi-value-rose">1</div>
-          <span class="kpi-sub">Below CGPA Cutoff</span>
+          <span class="kpi-sub">Need every offered course ranked</span>
         </div>
       </div>
 
@@ -294,8 +313,6 @@
             <select id="filter-status" onchange="applyAllocFilters()" class="filter-select">
               <option value="ALL">All Statuses</option>
               <option value="ALLOTTED">ALLOTTED</option>
-              <option value="WAITLISTED">WAITLISTED</option>
-              <option value="REJECTED">REJECTED</option>
             </select>
           </div>
         </div>
@@ -339,7 +356,7 @@
         <div>
           <h2 class="font-bold text-slate-900" style="font-size:1rem;">Elective Course Offerings & Interest Tracks</h2>
           <p class="small text-muted mt-1">
-            Informational interest tags (e.g. Programming, Project-Based, AI-ML) are provided here for student course exploration and guidance before submitting ranked course preferences.
+            Informational interest tags support course exploration. They do not filter eligibility or affect merit-based allocation.
           </p>
         </div>
 
@@ -434,12 +451,12 @@
             <div class="flex items-center justify-between pb-2" style="border-bottom:1px solid var(--slate-100)">
               <div>
                 <div class="flex items-center gap-2">
-                  <h4 class="font-bold text-slate-900" style="font-size:0.85rem;">Course Catalog Alignment & Cutoff Verification</h4>
-                  <span class="badge badge-teal">SQL VIEW (v_student_shortlist)</span>
+                  <h4 class="font-bold text-slate-900" style="font-size:0.85rem;">Interest Tag Course Discovery</h4>
+                  <span class="badge badge-teal">INFORMATIONAL</span>
                 </div>
-                <p class="small text-muted mt-1">Cross-references interest tracks and validates <code class="mono">s.cgpa &gt;= c.min_cgpa_required</code> prerequisite cutoffs.</p>
+                <p class="small text-muted mt-1">Interest tracks help students explore courses. They do not affect merit-based allocation; every student ranks all offered courses.</p>
               </div>
-              <span id="shortlist-count-badge" class="badge badge-unallotted">Eligible Courses</span>
+              <span id="shortlist-count-badge" class="badge badge-unallotted">Matching courses</span>
             </div>
 
             <div class="table-wrap">
@@ -449,7 +466,7 @@
                     <th>Course Code</th>
                     <th>Elective Title</th>
                     <th>Tag Match Rank</th>
-                    <th>Prerequisite Status</th>
+                    <th>Allocation relevance</th>
                   </tr>
                 </thead>
                 <tbody id="shortlist-table-body" class="divide-y">
@@ -467,7 +484,7 @@
                   <h4 class="font-bold text-slate-900" style="font-size:0.85rem;">Submitted Course Choices (student_course_preferences)</h4>
                   <span class="badge" style="background:#e0e7ff;color:#3730a3">RELATIONAL TABLE</span>
                 </div>
-                <p class="small text-muted mt-1">Student's ranked preferences with timestamp audit and engine outcome</p>
+            <p class="small text-muted mt-1">Student's full ranking and final allocation status</p>
               </div>
             </div>
 
@@ -477,7 +494,7 @@
                   <tr>
                     <th>Preference Rank</th>
                     <th>Course Code & Name</th>
-                    <th>Min Cutoff</th>
+                    <th>Predicted / final cut-off</th>
                     <th>Submitted Timestamp</th>
                     <th>Allocation Disposition</th>
                   </tr>
@@ -504,70 +521,68 @@
       <div class="card card-body">
         <h2 class="font-bold text-slate-900 mb-2" style="font-size:1.15rem;">Course Recommendation & Allocation System — Technical Architecture</h2>
         <p class="small text-muted mb-4" style="line-height:1.65">
-          The system implements a pure relational MySQL DBMS architecture with zero procedural logic in the application tier. 
-          Recommendation shortlisting is computed declaratively via SQL Views with interest tag matching, while seat allocation 
-          is strictly governed by idempotent stored procedures and ACID-compliant trigger-enforced capacity invariants.
+          The sandbox follows the same merit and preference process as the cycle dashboard. Allocation is calculated in a database transaction and the database trigger independently enforces each course's seat limit.
         </p>
 
         <!-- 3-Stage Pipeline Diagram -->
         <div class="engine-steps" style="grid-template-columns:repeat(3, 1fr);">
           <div class="engine-step step-blue">
             <div class="engine-step-num">Step 1</div>
-            <h4 class="engine-step-title">Course Preferences</h4>
+            <h4 class="engine-step-title">Publish and rank</h4>
             <code class="engine-step-code">student_course_preferences</code>
-            <p class="engine-step-desc">Students explore interest tracks in the Course Catalog and submit 2 to 5 ranked elective choices.</p>
+            <p class="engine-step-desc">The window has an IST deadline. Every student ranks every offered course once.</p>
           </div>
 
           <div class="engine-step step-teal">
             <div class="engine-step-num">Step 2</div>
-            <h4 class="engine-step-title">Primary Allocation Engine</h4>
-            <code class="engine-step-code">allocate_courses(course_id)</code>
-            <p class="engine-step-desc">Deterministic 4-tier ranking allocates seats up to <code class="mono">max_allocations</code>. Overflows are placed in WAITLIST.</p>
+            <h4 class="engine-step-title">Allocate by merit</h4>
+            <code class="engine-step-code">CGPA DESC, student_id ASC</code>
+            <p class="engine-step-desc">Visit students in merit order and assign the highest-ranked course with an available seat.</p>
           </div>
 
           <div class="engine-step step-indigo">
             <div class="engine-step-num">Step 3</div>
-            <h4 class="engine-step-title">Merit Fallback Sweep</h4>
-            <code class="engine-step-code">allocate_unallotted_fallback()</code>
-            <p class="engine-step-desc">If choices are full or ineligible, unallotted students are assigned to the best available elective based on CGPA.</p>
+            <h4 class="engine-step-title">Calculate cut-offs</h4>
+            <code class="engine-step-code">MIN(allocated_student.cgpa)</code>
+            <p class="engine-step-desc">After final allocation, each course cut-off is its lowest allocated CGPA. Empty courses have no cut-off.</p>
           </div>
         </div>
       </div>
 
       <!-- Section 2: Deterministic Tie-Breaking Rules -->
       <div class="card card-body">
-        <h3 class="section-title mb-3">Deterministic Multi-Tier Tie-Breaking Hierarchy</h3>
+        <h3 class="section-title mb-3">Merit and tie policy</h3>
         <p class="small text-muted mb-4" style="line-height:1.6">
-          The stored procedure executes window function <code class="mono">ROW_NUMBER() OVER (...)</code> to order all competing applicants. Rank numbers are uniquely assigned without shared positions:
+          A student's preference order is evaluated only after sorting students by CGPA. Preferences do not change the merit order between students.
         </p>
 
         <div class="engine-steps">
           <div class="engine-step step-blue">
-            <div class="engine-step-num">1</div>
+            <div class="engine-step-num">Primary</div>
             <h4 class="engine-step-title">Academic Merit</h4>
-            <code class="engine-step-code">s.cgpa DESC</code>
+            <code class="engine-step-code">CGPA descending</code>
             <p class="engine-step-desc">Highest CGPA always gets first priority for elective seats.</p>
           </div>
 
           <div class="engine-step step-indigo">
-            <div class="engine-step-num">2</div>
-            <h4 class="engine-step-title">Student Preference</h4>
-            <code class="engine-step-code">scp.preference_rank ASC</code>
-            <p class="engine-step-desc">Student who ranked the subject higher wins seat on CGPA tie.</p>
+            <div class="engine-step-num">Then</div>
+            <h4 class="engine-step-title">Preference order</h4>
+            <code class="engine-step-code">rank 1 to N</code>
+            <p class="engine-step-desc">For each student, scan their list and take the first course with space.</p>
           </div>
 
           <div class="engine-step step-teal">
-            <div class="engine-step-num">3</div>
-            <h4 class="engine-step-title">Timestamp Audit</h4>
-            <code class="engine-step-code">scp.submitted_at ASC</code>
-            <p class="engine-step-desc">Earlier submission wins tie (first-come, first-served audit).</p>
+            <div class="engine-step-num">Equal CGPA</div>
+            <h4 class="engine-step-title">Stable tie-break</h4>
+            <code class="engine-step-code">student_id ascending</code>
+            <p class="engine-step-desc">This reproducible administrative ordering is not represented as a CGPA advantage. Submission time does not break ties.</p>
           </div>
 
           <div class="engine-step step-purple">
-            <div class="engine-step-num">4</div>
-            <h4 class="engine-step-title">Deterministic Key</h4>
-            <code class="engine-step-code">s.student_id ASC</code>
-            <p class="engine-step-desc">Surrogate key tie-break guarantees reproducible integer rank.</p>
+            <div class="engine-step-num">Capacity</div>
+            <h4 class="engine-step-title">No over-allocation</h4>
+            <code class="engine-step-code">allocated &lt; capacity</code>
+            <p class="engine-step-desc">The final run rolls back if total seats are insufficient or any ranking is incomplete.</p>
           </div>
         </div>
       </div>
@@ -578,56 +593,18 @@
           <span data-icon="info"></span>
         </div>
         <div>
-          <h4 class="design-callout-title">Documented Institutional Rule: Dual-Status Behavior</h4>
+          <h4 class="design-callout-title">Cut-offs are outcomes, never eligibility inputs</h4>
           <p class="design-callout-body">
-            A student can be <code class="mono">WAITLISTED</code> in an oversubscribed course of higher preference and subsequently obtain an <code class="mono">ALLOTTED</code> seat in a lower-preference course evaluated later in the cycle. This guarantees students are not denied an elective seat simply because their first choice reached maximum capacity.
+            Before finalization, the teacher sees clearly labelled estimates based on complete submitted rankings, current CGPAs and course capacities. Estimates do not affect allocation. Final cut-offs are calculated from the students who actually receive each course.
           </p>
         </div>
       </div>
 
-      <!-- Section 4: Database Triggers & Stored Procedures Technical Spec -->
-      <div class="card card-body space-y-4">
-        <h3 class="section-title">Database Triggers & Stored Procedures Specification</h3>
-        
-        <div class="schema-grid">
-          <div class="schema-box">
-            <span class="schema-table-name">trg_before_allocation_insert (BEFORE INSERT TRIGGER)</span>
-            <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
-              Fires before any row is inserted into <code class="mono">allocations</code>. If <code class="mono">NEW.status = 'ALLOTTED'</code> and <code class="mono">current_allocations &gt;= max_allocations</code>, 
-              it raises <code class="mono">SIGNAL SQLSTATE '45000'</code> ('Course full: cannot allot'). Enforces capacity invariants even against manual direct SQL insertions.
-            </p>
-          </div>
-
-          <div class="schema-box">
-            <span class="schema-table-name">trg_after_allocation_insert (AFTER INSERT TRIGGER)</span>
-            <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
-              Fires after an insert into <code class="mono">allocations</code>. If <code class="mono">NEW.status = 'ALLOTTED'</code>, 
-              it automatically increments <code class="mono">courses.current_allocations</code> by 1, guaranteeing transactional synchronization of seat counters.
-            </p>
-          </div>
-
-          <div class="schema-box">
-            <span class="schema-table-name">allocate_courses(IN p_course_id INT) (STORED PROCEDURE)</span>
-            <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
-              Calculates available seats (<code class="mono">max_allocations - current_allocations</code>). Selects eligible students meeting cutoff without an existing allotment, 
-              ranks them via <code class="mono">ROW_NUMBER()</code>, inserts <code class="mono">ALLOTTED</code> up to capacity, <code class="mono">WAITLISTED</code> for excess, and <code class="mono">REJECTED</code> for below-cutoff applicants.
-            </p>
-          </div>
-
-          <div class="schema-box">
-            <span class="schema-table-name">run_full_allocation_cycle() (STORED PROCEDURE)</span>
-            <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
-              Ensures total idempotency: deletes existing <code class="mono">allocations</code>, resets <code class="mono">courses.current_allocations = 0</code>, 
-              iterates through courses calling <code class="mono">allocate_courses()</code>, and finally executes <code class="mono">allocate_unallotted_fallback()</code> to place any unallotted students into best-fit remaining seats by CGPA.
-            </p>
-          </div>
-          <div class="schema-box">
-            <span class="schema-table-name">allocate_unallotted_fallback() (STORED PROCEDURE)</span>
-            <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
-              Identifies students without an allotment and evaluates available seats across all courses. Assigns the highest-tier eligible elective (<code class="mono">ORDER BY min_cgpa_required DESC, credits DESC</code>) based on academic merit.
-            </p>
-          </div>
-        </div>
+      <div class="card card-body">
+        <h3 class="section-title">Transactional guarantees</h3>
+        <p class="small text-muted" style="line-height:1.65">
+          Finalization locks the preference window, validates that every student ranked every offered course and that total capacity is sufficient, then clears and writes the one-course-per-student result in a single transaction. Any validation or database error rolls the run back. Repeated finalization returns the published result unchanged.
+        </p>
       </div>
 
       <!-- Section 5: ER Diagram -->
@@ -659,7 +636,7 @@
           </div>
           <div class="schema-box">
             <span class="schema-table-name">courses</span>
-            <p class="schema-fields">(course_id PK AI, course_code UNIQUE, course_name, credits CHECK>0, min_cgpa_required, max_allocations, current_allocations, department)</p>
+            <p class="schema-fields">(course_id PK AI, course_code UNIQUE, course_name, credits CHECK>0, max_allocations, current_allocations, department)</p>
           </div>
           <div class="schema-box">
             <span class="schema-table-name">course_tags</span>
@@ -679,7 +656,7 @@
           </div>
           <div class="schema-box schema-full-width">
             <span class="schema-table-name">allocations</span>
-            <p class="schema-fields">(allocation_id PK AI, student_id FK, course_id FK, status ENUM('ALLOTTED','WAITLISTED','REJECTED'), allocated_at, UNIQUE(student_id, course_id)) ON DELETE CASCADE</p>
+            <p class="schema-fields">(allocation_id PK AI, student_id FK UNIQUE, course_id FK, one ALLOTTED result per student, allocated_at) ON DELETE CASCADE</p>
           </div>
         </div>
       </div>
@@ -739,10 +716,7 @@
 
         <!-- Course Choices -->
         <div class="form-divider mb-3">
-          <div class="flex items-center justify-between mb-2">
-            <label class="form-label mb-0" style="margin-bottom:0">Ranked Course Selections (Min 2, Max 5):</label>
-            <button type="button" onclick="addPreferenceRow('add')" id="btn-add-pref-add" class="btn btn-xs btn-ghost">+ Add Preference</button>
-          </div>
+          <label class="form-label mb-0" style="margin-bottom:0">Rank every offered course, from first to last choice:</label>
           <div id="add-course-preferences-list" class="space-y-4">
             <!-- Populated dynamically -->
           </div>
@@ -750,7 +724,7 @@
 
         <div class="form-footer">
           <button type="button" onclick="closeModal('modal-add-student')" class="btn btn-ghost">Cancel</button>
-          <button type="submit" class="btn btn-success">Enroll & Recalculate</button>
+          <button type="submit" class="btn btn-success">Enroll with complete ranking</button>
         </div>
       </form>
     </div>
@@ -792,10 +766,7 @@
         </div>
 
         <div class="form-divider mb-3">
-          <div class="flex items-center justify-between mb-2">
-            <label class="form-label mb-0" style="margin-bottom:0">Update Course Choices (Min 2, Max 5):</label>
-            <button type="button" onclick="addPreferenceRow('edit')" id="btn-add-pref-edit" class="btn btn-xs btn-ghost">+ Add Preference</button>
-          </div>
+          <label class="form-label mb-0" style="margin-bottom:0">Update full course ranking:</label>
           <div id="edit-course-preferences-list" class="space-y-4">
             <!-- Populated dynamically -->
           </div>
@@ -803,7 +774,7 @@
 
         <div class="form-footer">
           <button type="button" onclick="closeModal('modal-edit-student')" class="btn btn-ghost">Cancel</button>
-          <button type="submit" class="btn btn-primary">Save & Recalculate</button>
+          <button type="submit" class="btn btn-primary">Save ranking</button>
         </div>
       </form>
     </div>

@@ -17,6 +17,7 @@ function escapeHTML(value) {
 }
 
 let globalOverview = null;
+let globalEstimate = null;
 let globalCourses = [];
 let globalTags = [];
 let allStudents = [];
@@ -52,6 +53,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadDemoStudents();
   await loadStudentsList();
   populateCourseDropdowns();
+  window.setInterval(loadOverview, 30000);
 });
 
 async function loadTags() {
@@ -73,11 +75,9 @@ async function loadTags() {
 function populateCourseDropdowns() {
   const dropdowns = document.querySelectorAll('.select-course-dropdown');
   dropdowns.forEach(dd => {
-    const isOpt = dd.id.includes('3');
-    dd.innerHTML = (isOpt ? `<option value="">-- Optional Choice 3 --</option>` : '') +
-      globalCourses.map(c => `
-        <option value="${escapeHTML(c.course_id)}">${escapeHTML(c.course_code)} - ${escapeHTML(c.course_name)} (Min ${escapeHTML(c.min_cgpa_required)})</option>
-      `).join('');
+    dd.innerHTML = globalCourses.map(c => `
+      <option value="${escapeHTML(c.course_id)}">${escapeHTML(c.course_code)} - ${escapeHTML(c.course_name)}</option>
+    `).join('');
   });
 }
 
@@ -105,14 +105,21 @@ function renderDemoCohort() {
 
   tbody.innerHTML = demoStudents.map(s => {
     const isAllotted = s.allotted_status === 'ALLOTTED';
+    const canEdit = globalOverview?.window?.status === 'open' && !globalOverview?.window?.expired;
+    const predicted = globalOverview?.window?.status !== 'finalized'
+      ? globalEstimate?.assignments?.find(row => String(row.student_id) === String(s.student_id))
+      : null;
+    const predictedCourse = predicted
+      ? globalOverview.courses.find(course => String(course.course_id) === String(predicted.course_id))
+      : null;
     const outcomeBadge = isAllotted
       ? `<span class="badge badge-allotted"><span class="dot dot-green"></span>ALLOTTED: ${escapeHTML(s.allotted_course)}</span>`
-      : `<span class="badge badge-unallotted"><span class="dot dot-grey"></span>UNALLOTTED</span>`;
+      : predictedCourse
+        ? `<span class="badge badge-unallotted">PREDICTED: ${escapeHTML(predictedCourse.course_code)} (#${escapeHTML(predicted.preference_rank)})</span>`
+        : `<span class="badge badge-unallotted"><span class="dot dot-grey"></span>UNALLOCATED</span>`;
 
     const choicesList = s.course_preferences.map(cp => {
       let cls = 'choice-badge choice-allotted';
-      if (cp.alloc_status === 'WAITLISTED') cls = 'choice-badge choice-waitlisted';
-      if (cp.alloc_status === 'REJECTED') cls = 'choice-badge choice-rejected';
       return `<span class="${cls}">#${escapeHTML(cp.preference_rank)} ${escapeHTML(cp.course_code)} <span class="choice-status">(${escapeHTML(cp.alloc_status.slice(0,4))})</span></span>`;
     }).join(' ');
 
@@ -140,8 +147,8 @@ function renderDemoCohort() {
           ${s.allocation_reason ? `<div class="small text-muted" style="margin-top:0.25rem;font-size:0.67rem;line-height:1.35;max-width:240px">${escapeHTML(s.allocation_reason)}</div>` : ''}
         </td>
         <td class="td-pad td-right">
-          <button data-edit-student="${escapeHTML(s.student_id)}" class="btn btn-xs btn-ghost">✎ Edit</button>
-          <button data-delete-student="${escapeHTML(s.student_id)}" class="btn btn-xs btn-danger" title="Delete">🗑</button>
+          <button data-edit-student="${escapeHTML(s.student_id)}" class="btn btn-xs btn-ghost" ${canEdit ? '' : 'disabled'}>✎ Edit</button>
+          <button data-delete-student="${escapeHTML(s.student_id)}" class="btn btn-xs btn-danger" title="Delete" ${canEdit ? '' : 'disabled'}>🗑</button>
         </td>
       </tr>
     `;
@@ -156,10 +163,14 @@ function renderDemoCourseBars() {
 
   const coursesToShow = globalOverview.courses.slice(0, 6);
   container.innerHTML = coursesToShow.map(c => {
-    const isFull = parseInt(c.current_allocations) >= parseInt(c.max_allocations);
+    const isFinal = globalOverview.window.status === 'finalized';
+    const estimate = globalEstimate?.courses?.find(item => String(item.course_id) === String(c.course_id));
+    const allocatedCount = isFinal ? Number(c.current_allocations) : Number(estimate?.estimated_allocated || 0);
+    const fillPct = Number(c.max_allocations) ? Math.round(allocatedCount / Number(c.max_allocations) * 100) : 0;
+    const isFull = allocatedCount >= Number(c.max_allocations);
     const barCls = isFull ? 'bar-full' : 'bar-ok';
     const badgeCls = isFull ? 'badge-status-full' : 'badge-status-ok';
-    const badgeText = isFull ? 'FULL' : `${escapeHTML(c.seats_remaining)} left`;
+    const badgeText = isFull ? 'FULL' : `${Math.max(0, Number(c.max_allocations) - allocatedCount)} left`;
 
     return `
       <div class="course-bar-card">
@@ -172,15 +183,15 @@ function renderDemoCourseBars() {
         </div>
         <div>
           <div class="bar-label-row">
-            <span>Allocated: <strong>${escapeHTML(c.current_allocations)}</strong> / ${escapeHTML(c.max_allocations)}</span>
-            <span>${escapeHTML(c.fill_pct)}%</span>
+            <span>${isFinal ? 'Allocated' : 'Estimated'}: <strong>${allocatedCount}</strong> / ${escapeHTML(c.max_allocations)}</span>
+            <span>${fillPct}%</span>
           </div>
           <div class="progress-track">
-            <div class="progress-bar ${barCls}" style="width: ${Number(c.fill_pct)}%"></div>
+            <div class="progress-bar ${barCls}" style="width: ${fillPct}%"></div>
           </div>
         </div>
         <div class="bar-footer">
-          <span>Min CGPA: <strong>${escapeHTML(c.min_cgpa_required)}</strong></span>
+          <span>${globalOverview.window.status === 'finalized' ? 'Final cut-off' : 'Estimated cut-off'}: <strong>${globalOverview.window.status === 'finalized' ? (c.final_cutoff === 'NULL' ? '—' : escapeHTML(c.final_cutoff)) : (globalEstimate?.courses?.find(item => String(item.course_id) === String(c.course_id))?.estimated_cutoff ?? '—')}</strong></span>
           <span>${escapeHTML(c.credits)} Credits</span>
         </div>
       </div>
@@ -200,8 +211,9 @@ async function quickTuneCGPA(studentId, currentCgpa, delta) {
     const data = await res.json();
     if (data.success) {
       showToast(data.message, "success");
-      await sandboxFetch('/api/run-cycle', { method: 'POST' });
       await refreshAllData();
+    } else {
+      showToast(data.error || 'Could not update CGPA.', 'error');
     }
   } catch (e) {
     showToast("Failed to update CGPA", "error");
@@ -231,13 +243,15 @@ async function demoAddTopStudent() {
         department: "CSE",
         cgpa: 9.60,
         tag_ids: [1, 3],
-        course_ids: [3, 1]
+        course_ids: [3, 1, ...globalCourses.map(course => Number(course.course_id)).filter(id => id !== 3 && id !== 1)]
       })
     });
     const data = await res.json();
     if (data.success) {
       showToast(data.message, "success");
       await refreshAllData();
+    } else {
+      showToast(data.error || 'Could not add the demo student.', 'error');
     }
   } catch (e) {
     showToast("Error adding topper", "error");
@@ -265,26 +279,25 @@ async function resetDemoTo10() {
 function renderPreferenceRows(modalType, selectedCourseIds = []) {
   const container = document.getElementById(`${modalType}-course-preferences-list`);
   if (!container) return;
+  const rankedIds = selectedCourseIds.map(String).filter((id, index, all) =>
+    id && globalCourses.some(course => String(course.course_id) === id) && all.indexOf(id) === index
+  );
+  globalCourses.forEach(course => {
+    if (!rankedIds.includes(String(course.course_id))) rankedIds.push(String(course.course_id));
+  });
 
-  // Guarantee minimum 2 preferences
-  while (selectedCourseIds.length < 2) {
-    selectedCourseIds.push('');
-  }
-
-  container.innerHTML = selectedCourseIds.map((cid, idx) => `
+  container.innerHTML = rankedIds.map((cid, idx) => `
     <div class="flex items-center gap-2 pref-row-item" data-index="${idx}">
       <span class="small font-bold text-muted" style="width:4.8rem">Choice #${idx + 1}:</span>
       <select class="form-select select-course-dropdown flex-1 ${modalType}-course-select" required>
         <option value="">-- Select Elective --</option>
         ${globalCourses.map(c => `
           <option value="${escapeHTML(c.course_id)}" ${String(c.course_id) === String(cid) ? 'selected' : ''}>
-            ${escapeHTML(c.course_code)} - ${escapeHTML(c.course_name)} (Min ${escapeHTML(c.min_cgpa_required)})
+          ${escapeHTML(c.course_code)} - ${escapeHTML(c.course_name)}
           </option>
         `).join('')}
       </select>
-      ${idx >= 2 ? `
-        <button type="button" onclick="removePreferenceRow('${modalType}', ${idx})" class="btn btn-xs btn-danger" title="Remove Choice">✕</button>
-      ` : `<span style="width:24px"></span>`}
+      <span class="small text-muted">Required</span>
     </div>
   `).join('');
 
@@ -323,7 +336,7 @@ function updateAddPrefButtonState(modalType) {
   const btn = document.getElementById(`btn-add-pref-${modalType}`);
   if (!container || !btn) return;
   const count = container.querySelectorAll(`.${modalType}-course-select`).length;
-  btn.style.display = count >= 5 ? 'none' : 'inline-flex';
+  btn.style.display = 'none';
 }
 
 // Open Add Student Modal
@@ -347,8 +360,8 @@ async function submitAddStudent(e) {
   const courseSelects = document.querySelectorAll('.add-course-select');
   const course_ids = Array.from(courseSelects).map(s => parseInt(s.value)).filter(val => !isNaN(val) && val > 0);
 
-  if (course_ids.length < 2) {
-    showToast("Please choose at least 2 course choices", "error");
+  if (course_ids.length !== globalCourses.length) {
+    showToast("Rank every offered course", "error");
     return;
   }
 
@@ -404,8 +417,8 @@ async function submitEditStudent(e) {
   const courseSelects = document.querySelectorAll('.edit-course-select');
   const course_ids = Array.from(courseSelects).map(s => parseInt(s.value)).filter(val => !isNaN(val) && val > 0);
 
-  if (course_ids.length < 2) {
-    showToast("Please select at least 2 course choices", "error");
+  if (course_ids.length !== globalCourses.length) {
+    showToast("Rank every offered course", "error");
     return;
   }
 
@@ -483,7 +496,7 @@ async function switchDataset(datasetType) {
       tbodyDemo.innerHTML = `<tr><td colspan="5" class="empty-row" style="padding:2.5rem;text-align:center;">
         <span class="spinner" style="border-color:var(--brand);border-top-color:transparent;width:24px;height:24px;margin-bottom:0.75rem;display:inline-block;"></span>
         <div style="font-weight:700;color:var(--slate-800);font-size:0.9rem;">Switching Dataset & Executing Allocation Engine...</div>
-        <div style="font-size:0.75rem;color:var(--slate-500);margin-top:0.25rem;">Clearing previous state, loading cohort, and invoking run_full_allocation_cycle()</div>
+        <div style="font-size:0.75rem;color:var(--slate-500);margin-top:0.25rem;">Reloading the cohort and opening a new preference window</div>
       </td></tr>`;
     }
     const demoBars = document.getElementById('demo-courses-bars');
@@ -525,6 +538,8 @@ async function loadOverview() {
   try {
     const res = await sandboxFetch('/api/overview');
     const data = await res.json();
+    const estimateResponse = await sandboxFetch('/api/allocation/estimate');
+    globalEstimate = await estimateResponse.json();
     globalOverview = data;
 
     // Sync dataset dropdown with actual student count in stored database
@@ -544,13 +559,36 @@ async function loadOverview() {
     document.getElementById('kpi-total-seats').innerText = data.total_capacity;
     document.getElementById('kpi-allotted-students').innerText = data.allotted_students_count;
     document.getElementById('kpi-preferences').innerText = data.counts.preferences;
-    document.getElementById('kpi-waitlisted').innerText = data.status_summary['WAITLISTED'] || 0;
-    document.getElementById('kpi-rejected').innerText = data.status_summary['REJECTED'] || 0;
+    document.getElementById('kpi-waitlisted').innerText = globalEstimate.complete_students || 0;
+    document.getElementById('kpi-rejected').innerText = Math.max(0, globalEstimate.student_count - globalEstimate.complete_students);
 
     const rate = Math.round((data.allotted_students_count / data.counts.students) * 100) || 0;
     document.getElementById('kpi-allot-rate').innerText = `${rate}% Placed`;
     document.getElementById('capacity-fill-summary').innerText =
       `${data.total_allotted} of ${data.total_capacity} seats taken (${Math.round((data.total_allotted/data.total_capacity)*100)}% utilization)`;
+
+    const windowState = data.window || {};
+    const deadlineInput = document.getElementById('allocation-deadline');
+    if (deadlineInput && windowState.deadline && windowState.deadline !== 'NULL') {
+      deadlineInput.value = utcToIstInput(windowState.deadline);
+    }
+    const isFinal = windowState.status === 'finalized';
+    const isExpired = Boolean(windowState.expired);
+    const canEdit = windowState.status === 'open' && !isExpired;
+    document.getElementById('btn-add-demo-student').disabled = !canEdit;
+    document.querySelectorAll('.scenario-btn').forEach(button => { button.disabled = !canEdit; });
+    document.querySelectorAll('[data-edit-student], [data-delete-student]').forEach(button => { button.disabled = !canEdit; });
+    document.getElementById('allocation-window-badge').innerText = isFinal ? 'FINALIZED' : (isExpired ? 'DEADLINE PASSED' : 'OPEN');
+    document.getElementById('allocation-window-status').innerText = isFinal
+      ? `Final allocation published. Deadline: ${formatUtcAsIst(windowState.deadline)} IST.`
+      : `Preferences are ${isExpired ? 'closed' : 'open'} until ${formatUtcAsIst(windowState.deadline)} IST.`;
+    const runButton = document.getElementById('btn-run-cycle');
+    runButton.disabled = !isExpired || isFinal;
+    runButton.title = isFinal ? 'Final allocation is already published' : (isExpired ? 'Publish the final allocation' : 'Available after the preference deadline');
+    const demoRunButton = document.getElementById('btn-run-cycle-demo');
+    demoRunButton.disabled = !isExpired || isFinal;
+    document.getElementById('allocation-estimate-status').innerText =
+      `${globalEstimate.complete_students} of ${globalEstimate.student_count} students have complete rankings; ${globalEstimate.estimated_assignments} seats are estimated. ${globalEstimate.capacity_sufficient ? 'Total capacity is sufficient.' : 'Insufficient total capacity: final allocation is blocked until more seats are added.'} Historical runs are not available in this sandbox.`;
 
     // Update filter-course dropdown
     const cFilter = document.getElementById('filter-course');
@@ -563,8 +601,11 @@ async function loadOverview() {
     // Render course capacity cards
     const container = document.getElementById('course-cards-container');
     container.innerHTML = data.courses.map(c => {
-      const isFull = parseInt(c.current_allocations) >= parseInt(c.max_allocations);
-      const badgeText = isFull ? 'FULL (0 LEFT)' : `${escapeHTML(c.seats_remaining)} SEATS LEFT`;
+      const estimate = globalEstimate.courses.find(item => String(item.course_id) === String(c.course_id));
+      const allocatedCount = isFinal ? Number(c.current_allocations) : Number(estimate?.estimated_allocated || 0);
+      const fillPct = Number(c.max_allocations) ? Math.round(allocatedCount / Number(c.max_allocations) * 100) : 0;
+      const isFull = allocatedCount >= Number(c.max_allocations);
+      const badgeText = isFull ? 'FULL (0 LEFT)' : `${Number(c.max_allocations) - allocatedCount} SEATS LEFT`;
       const barCls = isFull ? 'bar-full' : 'bar-ok';
       const badgeCls = isFull ? 'badge-status-full' : 'badge-status-ok';
 
@@ -579,15 +620,15 @@ async function loadOverview() {
           </div>
           <div>
             <div class="bar-label-row">
-              <span>Seats: ${escapeHTML(c.current_allocations)} / ${escapeHTML(c.max_allocations)}</span>
-              <span>${escapeHTML(c.fill_pct)}%</span>
+              <span>${isFinal ? 'Allocated' : 'Estimated'}: ${allocatedCount} / ${escapeHTML(c.max_allocations)}</span>
+              <span>${fillPct}%</span>
             </div>
             <div class="progress-track">
-              <div class="progress-bar ${barCls}" style="width: ${Number(c.fill_pct)}%"></div>
+              <div class="progress-bar ${barCls}" style="width: ${fillPct}%"></div>
             </div>
           </div>
           <div class="bar-footer">
-            <span>Min CGPA: <strong>${escapeHTML(c.min_cgpa_required)}</strong></span>
+            <span>${isFinal ? 'Final cut-off' : 'Estimated cut-off'}: <strong>${isFinal ? (c.final_cutoff === 'NULL' ? '—' : escapeHTML(c.final_cutoff)) : (globalEstimate.courses.find(item => String(item.course_id) === String(c.course_id))?.estimated_cutoff ?? '—')}</strong></span>
             <span>Credits: ${escapeHTML(c.credits)}</span>
           </div>
         </div>
@@ -597,6 +638,37 @@ async function loadOverview() {
     loadAllocations();
   } catch (e) {
     console.error("Error loading overview", e);
+  }
+}
+
+function utcToIstInput(value) {
+  const utc = new Date(`${String(value).replace(' ', 'T')}Z`);
+  if (Number.isNaN(utc.getTime())) return '';
+  utc.setUTCMinutes(utc.getUTCMinutes() + 330);
+  return utc.toISOString().slice(0, 16);
+}
+
+function formatUtcAsIst(value) {
+  const utc = new Date(`${String(value).replace(' ', 'T')}Z`);
+  if (Number.isNaN(utc.getTime())) return String(value || 'not configured');
+  utc.setUTCMinutes(utc.getUTCMinutes() + 330);
+  return utc.toISOString().slice(0, 16).replace('T', ' ');
+}
+
+async function saveAllocationDeadline() {
+  const deadline = document.getElementById('allocation-deadline').value;
+  try {
+    const response = await sandboxFetch('/api/allocation/deadline', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({deadline})
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) return showToast(data.error || 'Could not update the deadline.', 'error');
+    showToast(data.message, 'success');
+    await refreshAllData();
+  } catch (_error) {
+    showToast('Could not update the preference deadline.', 'error');
   }
 }
 
@@ -656,7 +728,7 @@ function renderCoursesCatalog() {
 
         <div class="catalog-meta-grid">
           <div>Credits: <strong>${escapeHTML(c.credits)}</strong></div>
-          <div>Min CGPA: <strong>${escapeHTML(c.min_cgpa_required)}</strong></div>
+          <div>${globalOverview?.window?.status === 'finalized' ? 'Final cut-off' : 'Estimated cut-off'}: <strong>${globalOverview?.window?.status === 'finalized' ? (c.final_cutoff === 'NULL' ? '—' : escapeHTML(c.final_cutoff)) : (globalEstimate?.courses?.find(item => String(item.course_id) === String(c.course_id))?.estimated_cutoff ?? '—')}</strong></div>
         </div>
 
         <div class="catalog-enrolled-section">
@@ -857,12 +929,25 @@ async function selectStudent(studentId) {
     ).join('');
 
     const isAllotted = data.allotted_course && data.allotted_course !== 'UNALLOTTED';
+    const isFinalized = globalOverview?.window?.status === 'finalized';
+    const predicted = !isFinalized
+      ? globalEstimate?.assignments?.find(row => String(row.student_id) === String(studentId))
+      : null;
+    const predictedCourse = predicted
+      ? globalOverview.courses.find(course => String(course.course_id) === String(predicted.course_id))
+      : null;
     const statusBadge = document.getElementById('stu-status-badge');
 
     if (isAllotted) {
       statusBadge.innerText = 'ALLOTTED';
       statusBadge.className = 'badge badge-allotted';
       document.getElementById('stu-allotted-course-text').innerHTML = `Allotted: <strong>${escapeHTML(data.allotted_course)}</strong>`;
+    } else if (!isFinalized) {
+      statusBadge.innerText = 'PENDING';
+      statusBadge.className = 'badge badge-unallotted';
+      document.getElementById('stu-allotted-course-text').innerHTML = predictedCourse
+        ? `Estimated: <strong>${escapeHTML(predictedCourse.course_code)}</strong> (preference #${escapeHTML(predicted.preference_rank)})`
+        : 'Waiting for a complete ranking';
     } else {
       statusBadge.innerText = 'UNALLOTTED';
       statusBadge.className = 'badge badge-unallotted';
@@ -876,27 +961,29 @@ async function selectStudent(studentId) {
     }
 
     const sBody = document.getElementById('shortlist-table-body');
-    document.getElementById('shortlist-count-badge').innerText = `${data.shortlist.length} Eligible Courses`;
+    document.getElementById('shortlist-count-badge').innerText = `${data.shortlist.length} matching courses`;
 
     if (data.shortlist.length === 0) {
-      sBody.innerHTML = `<tr><td colspan="4" class="empty-row">No courses match tag preferences and CGPA cutoff</td></tr>`;
+      sBody.innerHTML = `<tr><td colspan="4" class="empty-row">No matching course interest tags are selected</td></tr>`;
     } else {
       sBody.innerHTML = data.shortlist.map(s => `
         <tr class="trow-hover">
           <td class="td-pad font-bold">${escapeHTML(s.course_code)}</td>
           <td class="td-pad">${escapeHTML(s.course_name)}</td>
           <td class="td-pad"><span class="badge badge-teal">Tag Priority #${escapeHTML(s.tag_preference_rank)}</span></td>
-          <td class="td-pad text-success font-semibold small">✓ Meets Cutoff</td>
+          <td class="td-pad text-muted small">Interest discovery only</td>
         </tr>
       `).join('');
     }
 
     const cpBody = document.getElementById('stu-course-prefs-body');
     cpBody.innerHTML = data.course_preferences.map(cp => {
-      let badge = 'badge-allotted';
-      if (cp.allocation_status === 'WAITLISTED') badge = 'badge-waitlisted';
-      if (cp.allocation_status === 'REJECTED') badge = 'badge-rejected';
-
+      const status = cp.allocation_status === 'NULL' || !cp.allocation_status ? 'PENDING' : cp.allocation_status;
+      let badge = status === 'ALLOTTED' ? 'badge-allotted' : 'badge-unallotted';
+      const estimated = globalOverview?.window?.status !== 'finalized'
+        ? globalEstimate?.courses?.find(course => String(course.course_id) === String(cp.course_id))?.estimated_cutoff
+        : null;
+      const cutoff = globalOverview?.window?.status === 'finalized' ? cp.final_cutoff : estimated;
       return `
         <tr class="trow-hover">
           <td class="td-pad font-bold" style="color:var(--indigo)">Choice #${escapeHTML(cp.preference_rank)}</td>
@@ -904,9 +991,9 @@ async function selectStudent(studentId) {
             <span class="font-bold">${escapeHTML(cp.course_code)}</span>
             <span class="text-muted small block">${escapeHTML(cp.course_name)}</span>
           </td>
-          <td class="td-pad mono text-muted">${escapeHTML(cp.min_cgpa_required)}</td>
+          <td class="td-pad mono text-muted">${cutoff && cutoff !== 'NULL' ? escapeHTML(cutoff) : '—'}</td>
           <td class="td-pad mono text-muted small">${escapeHTML(cp.submitted_at)}</td>
-          <td class="td-pad"><span class="badge ${badge}">${escapeHTML(cp.allocation_status || 'PENDING')}</span></td>
+          <td class="td-pad"><span class="badge ${badge}">${escapeHTML(status)}</span></td>
         </tr>
       `;
     }).join('');
@@ -918,15 +1005,15 @@ async function selectStudent(studentId) {
 
 // Run Full Cycle
 async function runAllocationCycle() {
-  const btn = document.getElementById('btn-run-cycle');
-  btn.disabled = true;
-  btn.innerHTML = `<span class="spinner"></span><span>Allocating...</span>`;
+  const buttons = [document.getElementById('btn-run-cycle'), document.getElementById('btn-run-cycle-demo')];
+  buttons.forEach(btn => { btn.disabled = true; });
+  buttons[0].innerHTML = `<span class="spinner"></span><span>Finalizing...</span>`;
 
   try {
     const res = await sandboxFetch('/api/run-cycle', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
-      showToast("Allocation cycle executed successfully! Results updated.", "success");
+      showToast(data.message, "success");
       await refreshAllData();
       selectStudent(selectedStudentId);
     } else {
@@ -935,8 +1022,9 @@ async function runAllocationCycle() {
   } catch (e) {
     showToast("Server request failed", "error");
   } finally {
-    btn.disabled = false;
-    btn.innerHTML = `▶ Run Allocation`;
+    buttons[0].innerHTML = `▶ Finalize Allocation`;
+    const locked = globalOverview?.window?.status === 'finalized' || !globalOverview?.window?.expired;
+    buttons.forEach(btn => { btn.disabled = locked; });
   }
 }
 
@@ -953,8 +1041,9 @@ async function setAnikaCGPA(cgpa) {
       document.getElementById('anika-cur-cgpa').innerText = cgpa.toFixed(2);
       document.getElementById('anika-shortlist-count').innerText = data.shortlist_count;
       showToast(data.message, "success");
-      await sandboxFetch('/api/run-cycle', { method: 'POST' });
       await refreshAllData();
+    } else {
+      showToast(data.error || 'Could not update CGPA.', 'error');
     }
   } catch (e) {
     showToast("Failed to update CGPA", "error");

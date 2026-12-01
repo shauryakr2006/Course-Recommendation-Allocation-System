@@ -21,10 +21,9 @@ LEGACY_IMPORT_TABLES = (
      ('student_id', 'tag_id', 'preference_rank')),
     ('student_course_preferences', 'lab_student_course_preferences',
      ('student_id', 'course_id', 'preference_rank', 'submitted_at')),
-    ('allocations', 'lab_allocations',
-     ('allocation_id', 'student_id', 'course_id', 'status', 'allocated_at')),
 )
 LEGACY_IDENTIFIERS = {
+    'allocation_control': 'lab_allocation_control',
     'v_student_shortlist': 'lab_v_student_shortlist',
     'allocate_unallotted_fallback': 'lab_allocate_unallotted_fallback',
     'run_full_allocation_cycle': 'lab_run_full_allocation_cycle',
@@ -130,7 +129,7 @@ def run_sandbox_script(filename):
 
 
 def migrate_legacy_data():
-    """Copy the old sandbox's rows into empty, namespaced tables in the live database."""
+    """Copy legacy inputs; old allocation outcomes are recalculated under the current policy."""
     source = connect('sandbox')
     try:
         source_rows = {}

@@ -1,13 +1,16 @@
 from uuid import uuid4
+from datetime import datetime, timedelta
 
 from flask import Flask, g, jsonify, render_template, request
 
 if __package__:
     from . import portal
     from .db import connect, namespace_legacy_sql, run_legacy_script
+    from .legacy_allocation import allocate as merit_allocate
 else:
     import portal
     from db import connect, namespace_legacy_sql, run_legacy_script
+    from legacy_allocation import allocate as merit_allocate
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
 portal.install(app)
@@ -38,6 +41,37 @@ def execute_mysql_command(sql, params=None):
     with legacy_connection().cursor() as cursor:
         cursor.execute(namespace_legacy_sql(sql), params)
         return cursor.lastrowid
+
+
+def require_open_preference_window(cursor):
+    cursor.execute('SELECT deadline,status,UTC_TIMESTAMP() AS db_now FROM allocation_control WHERE control_id=1 FOR UPDATE')
+    control = cursor.fetchone()
+    if not control or control['status'] != 'open' or control['db_now'] >= control['deadline']:
+        raise ValueError('The preference window is closed; reopen it with a future deadline before editing submissions.')
+
+
+def validate_complete_ranking(course_ids):
+    try:
+        ids = [int(course_id) for course_id in course_ids]
+    except (TypeError, ValueError):
+        raise ValueError('Rank every offered course exactly once.') from None
+    course_rows = execute_mysql_query('SELECT course_id FROM courses ORDER BY course_id')
+    offered = {int(row['course_id']) for row in course_rows}
+    if len(ids) != len(offered) or set(ids) != offered:
+        raise ValueError('Rank every offered course exactly once.')
+    return ids
+
+
+def read_rankings(cursor):
+    cursor.execute('SELECT student_id,course_id,preference_rank FROM student_course_preferences ORDER BY student_id,preference_rank')
+    preferences, invalid = {}, set()
+    for row in cursor.fetchall():
+        sid = int(row['student_id'])
+        ranking = preferences.setdefault(sid, [])
+        if int(row['preference_rank']) != len(ranking) + 1:
+            invalid.add(sid)
+        ranking.append(int(row['course_id']))
+    return preferences, invalid
 
 
 @app.route('/teacher/lab')
@@ -86,10 +120,11 @@ def overview():
                 course_code,
                 course_name,
                 credits,
-                min_cgpa_required,
                 max_allocations,
                 current_allocations,
                 (max_allocations - current_allocations) AS seats_remaining,
+                (SELECT MIN(s.cgpa) FROM allocations a JOIN students s ON s.student_id=a.student_id
+                 WHERE a.course_id=courses.course_id AND a.status='ALLOTTED') AS final_cutoff,
                 department
             FROM courses
             ORDER BY course_id ASC;
@@ -112,6 +147,10 @@ def overview():
         status_summary = {r["status"]: int(r["count"]) for r in status_rows}
 
         allotted_students_count = int(execute_mysql_query("SELECT COUNT(DISTINCT student_id) AS c FROM allocations WHERE status = 'ALLOTTED';")[0]["c"])
+        window = execute_mysql_query('SELECT deadline,status FROM allocation_control WHERE control_id=1;')
+        now = execute_mysql_query('SELECT UTC_TIMESTAMP() AS db_now;')[0]['db_now']
+        window_state = window[0] if window else {'deadline': 'NULL', 'status': 'open'}
+        expired = window_state['deadline'] != 'NULL' and window_state['deadline'] <= now
 
         return jsonify({
             "counts": counts,
@@ -119,7 +158,8 @@ def overview():
             "total_allotted": total_allotted,
             "allotted_students_count": allotted_students_count,
             "courses": courses,
-            "status_summary": status_summary
+            "status_summary": status_summary,
+            "window": {**window_state, 'expired': expired}
         })
     except Exception:
         return jsonify({"error": "Legacy allocation operation failed"}), 500
@@ -204,9 +244,10 @@ def get_student_details(student_id):
                 scp.course_id,
                 c.course_code,
                 c.course_name,
-                c.min_cgpa_required,
                 scp.preference_rank,
                 scp.submitted_at,
+                (SELECT MIN(s.cgpa) FROM allocations a JOIN students s ON s.student_id=a.student_id
+                 WHERE a.course_id=c.course_id AND a.status='ALLOTTED') AS final_cutoff,
                 (SELECT a.status FROM allocations a WHERE a.student_id = %s AND a.course_id = scp.course_id) AS allocation_status
             FROM student_course_preferences scp
             JOIN courses c ON scp.course_id = c.course_id
@@ -219,11 +260,11 @@ def get_student_details(student_id):
                 c.course_id,
                 c.course_code,
                 c.course_name,
-                c.min_cgpa_required,
-                (%s >= c.min_cgpa_required) AS meets_cutoff
+                (SELECT MIN(s.cgpa) FROM allocations a JOIN students s ON s.student_id=a.student_id
+                 WHERE a.course_id=c.course_id AND a.status='ALLOTTED') AS final_cutoff
             FROM courses c
             ORDER BY c.course_id ASC;
-        """, (profile['cgpa'],))
+        """)
 
         allotted_course_res = execute_mysql_query("""
             SELECT c.course_code 
@@ -256,7 +297,6 @@ def get_courses():
                 c.course_code,
                 c.course_name,
                 c.credits,
-                c.min_cgpa_required,
                 c.max_allocations,
                 c.current_allocations,
                 c.department
@@ -342,66 +382,163 @@ def get_allocations():
 @app.route('/api/run-cycle', methods=['POST'])
 def run_cycle():
     try:
-        execute_mysql_command("CALL run_full_allocation_cycle();")
+        connection = legacy_connection()
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT deadline,status,UTC_TIMESTAMP() AS db_now FROM allocation_control WHERE control_id=1 FOR UPDATE')
+            control = cursor.fetchone()
+            if not control:
+                raise ValueError('Allocation window is not configured.')
+            if control['status'] == 'finalized':
+                connection.commit()
+                rows = execute_mysql_query("SELECT a.allocation_id,c.course_code,s.name AS student_name,s.cgpa,a.status FROM allocations a JOIN courses c ON c.course_id=a.course_id JOIN students s ON s.student_id=a.student_id WHERE a.status='ALLOTTED' ORDER BY s.cgpa DESC,s.student_id ASC;")
+                return jsonify({'success': True, 'message': 'Final allocation is already published; repeated runs preserve the same result.', 'allocation_count': len(rows), 'allocations': rows})
+            if control['db_now'] < control['deadline']:
+                connection.rollback()
+                return jsonify({'success': False, 'error': 'The preference deadline has not passed yet.'}), 409
+
+            cursor.execute('SELECT student_id,name,cgpa FROM students ORDER BY student_id FOR UPDATE')
+            students = cursor.fetchall()
+            cursor.execute('SELECT course_id,course_code,course_name,max_allocations FROM courses ORDER BY course_id FOR UPDATE')
+            courses = cursor.fetchall()
+            cursor.execute('SELECT student_id,course_id,preference_rank FROM student_course_preferences ORDER BY student_id,preference_rank FOR UPDATE')
+            preferences, invalid_rankings = {}, set()
+            for row in cursor.fetchall():
+                sid = int(row['student_id'])
+                ranking = preferences.setdefault(sid, [])
+                if int(row['preference_rank']) != len(ranking) + 1:
+                    invalid_rankings.add(sid)
+                ranking.append(int(row['course_id']))
+            if invalid_rankings:
+                raise ValueError('Each student ranking must use consecutive preference ranks starting at 1.')
+            assignments, _cutoffs = merit_allocate(students, courses, preferences)
+
+            cursor.execute('DELETE FROM allocations')
+            cursor.execute('UPDATE courses SET current_allocations=0')
+            cursor.executemany(
+                "INSERT INTO allocations(student_id,course_id,status) VALUES(%s,%s,'ALLOTTED')",
+                [(row['student_id'], row['course_id']) for row in assignments],
+            )
+            cursor.execute("UPDATE allocation_control SET status='finalized' WHERE control_id=1")
+        connection.commit()
         allocations = execute_mysql_query("""
             SELECT a.allocation_id, c.course_code, s.name AS student_name, s.cgpa, a.status 
             FROM allocations a 
             JOIN courses c ON a.course_id = c.course_id 
             JOIN students s ON a.student_id = s.student_id 
-            ORDER BY c.course_code ASC, a.status ASC;
+            WHERE a.status='ALLOTTED'
+            ORDER BY s.cgpa DESC,s.student_id ASC;
         """)
-        courses = execute_mysql_query("SELECT course_code, current_allocations, max_allocations FROM courses;")
-        legacy_connection().commit()
+        course_results = execute_mysql_query("""
+            SELECT c.course_code,c.current_allocations,c.max_allocations,
+                   (SELECT MIN(s.cgpa) FROM allocations a JOIN students s ON s.student_id=a.student_id
+                    WHERE a.course_id=c.course_id AND a.status='ALLOTTED') AS final_cutoff
+            FROM courses c ORDER BY c.course_code;
+        """)
         return jsonify({
             "success": True,
-            "message": "Full allocation cycle completed successfully (Idempotent run)",
+            "message": "Final merit and preference allocation published.",
             "allocation_count": len(allocations),
-            "courses": courses,
+            "courses": course_results,
             "allocations": allocations
         })
+    except ValueError as error:
+        legacy_connection().rollback()
+        return jsonify({"success": False, "error": str(error)}), 409
     except Exception:
+        legacy_connection().rollback()
+        app.logger.exception('Legacy merit allocation failed')
         return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
+
+@app.get('/api/allocation/estimate')
+def allocation_estimate():
+    try:
+        with legacy_connection().cursor() as cursor:
+            cursor.execute('SELECT deadline,status,UTC_TIMESTAMP() AS db_now FROM allocation_control WHERE control_id=1')
+            control = cursor.fetchone()
+            cursor.execute('SELECT student_id,name,cgpa FROM students ORDER BY student_id')
+            students = cursor.fetchall()
+            cursor.execute('SELECT course_id,course_code,course_name,max_allocations FROM courses ORDER BY course_id')
+            courses = cursor.fetchall()
+            preferences, invalid_rankings = read_rankings(cursor)
+            for sid in invalid_rankings:
+                preferences.pop(sid, None)
+        assignments, cutoffs = merit_allocate(students, courses, preferences, require_complete=False)
+        complete_count = sum(
+            len(preferences.get(int(student['student_id']), [])) == len(courses)
+            and set(preferences.get(int(student['student_id']), [])) == {int(course['course_id']) for course in courses}
+            for student in students
+        )
+        return jsonify({
+            'status': control['status'],
+            'deadline': control['deadline'].isoformat(sep=' '),
+            'expired': control['db_now'] >= control['deadline'],
+            'complete_students': complete_count,
+            'student_count': len(students),
+            'total_capacity': sum(int(course['max_allocations']) for course in courses),
+            'capacity_sufficient': sum(int(course['max_allocations']) for course in courses) >= len(students),
+            'estimated_assignments': len(assignments),
+            'courses': [
+                {'course_id': int(course['course_id']), 'course_code': course['course_code'],
+                 'capacity': int(course['max_allocations']), 'estimated_allocated': sum(
+                     row['course_id'] == int(course['course_id']) for row in assignments),
+                 'estimated_cutoff': str(cutoffs[int(course['course_id'])]) if cutoffs[int(course['course_id'])] is not None else None}
+                for course in courses
+            ],
+            'assignments': [
+                {'student_id': row['student_id'], 'course_id': row['course_id'],
+                 'preference_rank': row['preference_rank']}
+                for row in assignments
+            ],
+        })
+    except Exception:
+        app.logger.exception('Could not calculate allocation estimate')
+        return jsonify({'error': 'Could not calculate allocation estimate.'}), 500
+
+
+@app.route('/api/allocation/deadline', methods=['POST'])
+def update_allocation_deadline():
+    try:
+        raw_deadline = (request.json or {}).get('deadline', '')
+        local = datetime.strptime(raw_deadline, '%Y-%m-%dT%H:%M')
+        deadline_utc = (local - timedelta(hours=5, minutes=30))
+        connection = legacy_connection()
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT UTC_TIMESTAMP() AS db_now FROM allocation_control WHERE control_id=1 FOR UPDATE')
+            current = cursor.fetchone()
+            if not current:
+                return jsonify({'success': False, 'error': 'Allocation window is not configured.'}), 409
+            if deadline_utc <= current['db_now']:
+                return jsonify({'success': False, 'error': 'Choose a future deadline in IST.'}), 400
+            cursor.execute('UPDATE allocation_control SET deadline=%s,status=\'open\' WHERE control_id=1', (deadline_utc,))
+            cursor.execute('DELETE FROM allocations')
+            cursor.execute('UPDATE courses SET current_allocations=0')
+        connection.commit()
+        return jsonify({'success': True, 'message': 'Preference window is open until the configured IST deadline.'})
+    except (ValueError, TypeError):
+        legacy_connection().rollback()
+        return jsonify({'success': False, 'error': 'Enter a valid deadline in IST.'}), 400
+    except Exception:
+        legacy_connection().rollback()
+        app.logger.exception('Could not update allocation deadline')
+        return jsonify({'success': False, 'error': 'Could not update the preference deadline.'}), 500
+
 def compute_allocation_explanation(student_id, allotted_course_code):
-    """Explains which final parameter or rule secured or determined the student's allocation."""
+    """Explain the student's assigned rank and documented tie policy."""
     if allotted_course_code in (None, 'NULL', 'UNALLOTTED'):
-        return 'Not allotted to any course.'
+        return 'No final allocation is published while the preference window is open.'
     try:
         pref = execute_mysql_query("""
-            SELECT scp.preference_rank, scp.submitted_at, s.cgpa, c.course_id 
-            FROM student_course_preferences scp 
-            JOIN students s ON scp.student_id = s.student_id 
-            JOIN courses c ON scp.course_id = c.course_id 
-            WHERE scp.student_id = %s AND c.course_code = %s;
+            SELECT scp.preference_rank,s.cgpa FROM student_course_preferences scp
+            JOIN students s ON s.student_id=scp.student_id
+            JOIN courses c ON c.course_id=scp.course_id
+            WHERE scp.student_id=%s AND c.course_code=%s;
         """, (student_id, allotted_course_code))
         if not pref:
-            return f"Fallback Allocation: Assigned to {allotted_course_code} as best available elective based on CGPA merit after stated choices filled."
-        
-        p = pref[0]
-        rank = p['preference_rank']
-        cid = p['course_id']
-        cgpa = float(p['cgpa'])
-        sub_at = str(p['submitted_at'])
-        
-        ties = execute_mysql_query("""
-            SELECT s.student_id, scp.preference_rank, scp.submitted_at 
-            FROM student_course_preferences scp 
-            JOIN students s ON scp.student_id = s.student_id 
-            WHERE scp.course_id = %s AND s.cgpa = %s AND s.student_id != %s;
-        """, (cid, cgpa, student_id))
-        if not ties:
-            return f"Academic Merit: Choice #{rank} secured via higher CGPA ({cgpa:.2f})."
-        
-        tie = ties[0]
-        t_rank = int(tie['preference_rank'])
-        if int(rank) < t_rank:
-            return f"Preference Priority: Choice #{rank} prioritized over competing Choice #{t_rank} at tied CGPA ({cgpa:.2f})."
-        elif int(rank) == t_rank:
-            if sub_at < str(tie['submitted_at']):
-                return f"Timestamp Audit: Choice #{rank} at CGPA {cgpa:.2f} won by earlier submission ({sub_at})."
-            else:
-                return f"Deterministic Key: Final tie-break resolved on Student ID ({student_id})."
-        return f"Allocated to Choice #{rank} (CGPA {cgpa:.2f})."
+            return f'Allocated to {allotted_course_code}.'
+        rank, cgpa = int(pref[0]['preference_rank']), float(pref[0]['cgpa'])
+        return (f'CGPA {cgpa:.2f}; assigned preference #{rank}, the highest-ranked course '
+                'with a seat when processed in merit order. Equal CGPAs use ascending student ID.')
     except Exception:
         return f"Allocated to {allotted_course_code}."
 
@@ -442,7 +579,9 @@ def get_demo_students():
 
             # choices
             choices = execute_mysql_query("""
-                SELECT scp.course_id, c.course_code, c.course_name, c.min_cgpa_required, scp.preference_rank,
+                SELECT scp.course_id, c.course_code, c.course_name, scp.preference_rank,
+                       (SELECT MIN(st.cgpa) FROM allocations a JOIN students st ON st.student_id=a.student_id
+                        WHERE a.course_id=c.course_id AND a.status='ALLOTTED') AS final_cutoff,
                        COALESCE((SELECT a.status FROM allocations a WHERE a.student_id = %s AND a.course_id = scp.course_id), 'PENDING') AS alloc_status
                 FROM student_course_preferences scp
                 JOIN courses c ON scp.course_id = c.course_id
@@ -457,7 +596,7 @@ def get_demo_students():
 
 @app.route('/api/demo/add-student', methods=['POST'])
 def add_demo_student():
-    """Adds a new student with tag preferences and course choices, then re-runs allocation."""
+    """Adds a student with a full ranking while the preference window is open."""
     try:
         data = request.json or {}
         name = data.get("name", "").strip()
@@ -468,12 +607,15 @@ def add_demo_student():
         department = data.get("department", "CSE").strip()
         cgpa = float(data.get("cgpa", 7.50))
         tag_ids = data.get("tag_ids", [])
-        course_ids = data.get("course_ids", [])
+        course_ids = validate_complete_ranking(data.get("course_ids", []))
 
         if not name:
             return jsonify({"success": False, "error": "Name is required"}), 400
         if not 0.0 <= cgpa <= 10.0:
             return jsonify({"success": False, "error": "CGPA must be between 0.00 and 10.00"}), 400
+
+        with legacy_connection().cursor() as cursor:
+            require_open_preference_window(cursor)
 
         new_sid = execute_mysql_command("""
             INSERT INTO students (name, email, semester, department, cgpa)
@@ -494,9 +636,6 @@ def add_demo_student():
                 VALUES (%s, %s, %s);
             """, (new_sid, int(cid), rank))
 
-        # Re-run allocation cycle
-        execute_mysql_command("CALL run_full_allocation_cycle();")
-
         # Get updated student outcome
         student_outcome = execute_mysql_query("""
             SELECT 
@@ -509,15 +648,19 @@ def add_demo_student():
         legacy_connection().commit()
         return jsonify({
             "success": True,
-            "message": f"Successfully enrolled student {name} and recalculated allocations!",
+            "message": f"Student {name} added with a complete ranking.",
             "student": student_outcome
         })
+    except ValueError as error:
+        legacy_connection().rollback()
+        return jsonify({"success": False, "error": str(error)}), 400
     except Exception:
+        legacy_connection().rollback()
         return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/demo/update-student', methods=['POST'])
 def update_demo_student():
-    """Updates an existing student's details / preferences and recalculates allocation."""
+    """Updates a student or ranking while the preference window remains open."""
     try:
         data = request.json or {}
         student_id = int(data.get("student_id"))
@@ -528,6 +671,11 @@ def update_demo_student():
 
         if not 0.0 <= cgpa <= 10.0:
             return jsonify({"success": False, "error": "CGPA must be between 0.00 and 10.00"}), 400
+
+        with legacy_connection().cursor() as cursor:
+            require_open_preference_window(cursor)
+        if course_ids is not None:
+            course_ids = validate_complete_ranking(course_ids)
 
         if not execute_mysql_query("SELECT student_id FROM students WHERE student_id = %s FOR UPDATE", (student_id,)):
             return jsonify({"success": False, "error": "Student not found"}), 404
@@ -548,9 +696,6 @@ def update_demo_student():
                     VALUES (%s, %s, %s);
                 """, (student_id, int(cid), rank))
 
-        # Re-run allocation cycle
-        execute_mysql_command("CALL run_full_allocation_cycle();")
-
         # Fetch new outcome
         outcome = execute_mysql_query("""
             SELECT 
@@ -563,26 +708,35 @@ def update_demo_student():
         legacy_connection().commit()
         return jsonify({
             "success": True,
-            "message": f"Updated {name} (CGPA {cgpa:.2f}) and refreshed allocations!",
+            "message": f"Updated {name} (CGPA {cgpa:.2f}); final allocation will run after the deadline.",
             "student": outcome
         })
+    except ValueError as error:
+        legacy_connection().rollback()
+        return jsonify({"success": False, "error": str(error)}), 400
     except Exception:
+        legacy_connection().rollback()
         return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/demo/delete-student', methods=['POST'])
 def delete_demo_student():
-    """Deletes a student (ON DELETE CASCADE handles children) and recalculates allocation."""
+    """Deletes a student while the preference window remains open."""
     try:
         data = request.json or {}
         student_id = int(data.get("student_id"))
+        with legacy_connection().cursor() as cursor:
+            require_open_preference_window(cursor)
         execute_mysql_command("DELETE FROM students WHERE student_id = %s;", (student_id,))
-        execute_mysql_command("CALL run_full_allocation_cycle();")
         legacy_connection().commit()
         return jsonify({
             "success": True,
             "message": f"Student #{student_id} deleted (referential cascade verified) and allocation updated!"
         })
+    except ValueError as error:
+        legacy_connection().rollback()
+        return jsonify({"success": False, "error": str(error)}), 400
     except Exception:
+        legacy_connection().rollback()
         return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/demo/reset-10-students', methods=['POST'])
@@ -606,6 +760,8 @@ def update_cgpa():
         if not 0 <= new_cgpa <= 10:
             return jsonify({"success": False, "error": "CGPA must be between 0.00 and 10.00"}), 400
         
+        with legacy_connection().cursor() as cursor:
+            require_open_preference_window(cursor)
         execute_mysql_command("UPDATE students SET cgpa = %s WHERE student_id = %s;", (new_cgpa, student_id))
         
         shortlist = execute_mysql_query("SELECT * FROM v_student_shortlist WHERE student_id = %s;", (student_id,))
@@ -619,7 +775,11 @@ def update_cgpa():
             "shortlist": shortlist,
             "message": f"Updated {student['name']} CGPA to {new_cgpa}. Shortlist now contains {len(shortlist)} courses."
         })
+    except ValueError as error:
+        legacy_connection().rollback()
+        return jsonify({"success": False, "error": str(error)}), 400
     except Exception:
+        legacy_connection().rollback()
         return jsonify({"success": False, "error": "Legacy allocation operation failed"}), 500
 
 @app.route('/api/test-trigger', methods=['POST'])

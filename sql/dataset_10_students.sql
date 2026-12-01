@@ -108,4 +108,22 @@ INSERT INTO student_course_preferences (student_id, course_id, preference_rank, 
 (10, 2, 2, '2026-09-01 09:20:00');
 
 -- Run Allocation
-CALL run_full_allocation_cycle();
+-- Complete every fixture ranking in stable course-id order after its stated choices.
+INSERT INTO student_course_preferences (student_id, course_id, preference_rank, submitted_at)
+SELECT s.student_id, c.course_id,
+       COALESCE(existing.max_rank, 0) + ROW_NUMBER() OVER (PARTITION BY s.student_id ORDER BY c.course_id),
+       UTC_TIMESTAMP()
+FROM students s
+CROSS JOIN courses c
+LEFT JOIN (
+    SELECT student_id, MAX(preference_rank) AS max_rank
+    FROM student_course_preferences
+    GROUP BY student_id
+) existing ON existing.student_id = s.student_id
+WHERE NOT EXISTS (
+    SELECT 1 FROM student_course_preferences p
+    WHERE p.student_id = s.student_id AND p.course_id = c.course_id
+);
+UPDATE allocation_control
+SET deadline = UTC_TIMESTAMP() + INTERVAL 1 DAY, status = 'open'
+WHERE control_id = 1;
