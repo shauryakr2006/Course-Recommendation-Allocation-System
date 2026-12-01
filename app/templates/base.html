@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}Elective Portal{% endblock %}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css" />
+  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+  <style>
+    :root { --pico-font-size: 92%; }
+    main.container { max-width: 1120px; padding-top: 1.5rem; }
+    nav.top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--pico-muted-border-color);
+      margin-bottom: 1.5rem;
+      padding: .5rem 0;
+    }
+    nav.top ul {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      margin: 0;
+      padding: 0;
+    }
+    nav.top li {
+      display: flex;
+      align-items: center;
+      margin: 0;
+      padding: 0;
+    }
+    nav.top form { margin: 0; display: flex; align-items: center; }
+    .mono { font-family: ui-monospace, monospace; }
+    .flash-ok { padding: .6rem 1rem; border-left: 4px solid #2e7d32; background: #edf7ed; margin-bottom: 1rem; }
+    .flash-err { padding: .6rem 1rem; border-left: 4px solid #c62828; background: #fdecea; margin-bottom: 1rem; }
+  </style>
+</head>
+<body>
+  <header class="container">
+    <nav class="top">
+      <ul><li><strong>Elective Portal</strong></li></ul>
+      {% if user %}
+      <ul>
+        {% if user.role == 'god' %}
+          <li><a href="/god">God DB</a></li>
+          <li><a href="/teacher">Desk</a></li>
+        {% elif user.role == 'teacher' %}
+          <li><a href="/teacher">Desk</a></li>
+          <li><a href="/teacher/db">DB Views</a></li>
+        {% elif user.role == 'student' %}
+          <li><a href="/student">Dashboard</a></li>
+        {% endif %}
+        <li>
+          <form method="post" action="/logout">
+            <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+            <button type="submit" class="outline secondary" style="padding:.3rem .8rem; margin:0; font-size:.875rem;">Sign out</button>
+          </form>
+        </li>
+      </ul>
+      {% endif %}
+    </nav>
+  </header>
+  <main class="container">
+    {% if msg %}<div class="flash-ok">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="flash-err">{{ err }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

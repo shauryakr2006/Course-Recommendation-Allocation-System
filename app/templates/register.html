@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Student Registration — Elective Portal{% endblock %}
+{% block content %}
+<article style="max-width: 520px; margin: 1.5rem auto;">
+  <header><strong>Student Self-Registration</strong></header>
+  <p><small>Your CGPA will be marked unverified until a teacher approves it for an allocation cycle.</small></p>
+  <form method="post" action="/register">
+    <label>Full Name <input type="text" name="name" required /></label>
+    <div class="grid">
+      <label>USN <input type="text" name="usn" required placeholder="01JST22CS001" /></label>
+      <label>CGPA <input type="number" name="cgpa" step="0.01" min="0" max="10" required /></label>
+    </div>
+    <div class="grid">
+      <label>Department <input type="text" name="department" required placeholder="CSE" /></label>
+      <label>Semester <input type="text" name="semester" required placeholder="V" /></label>
+    </div>
+    <label>Password <input type="password" name="password" required minlength="4" /></label>
+    <button type="submit">Create Student Account</button>
+  </form>
+  <footer><small>Already registered? <a href="/login">Sign in</a>.</small></footer>
+</article>
+{% endblock %}

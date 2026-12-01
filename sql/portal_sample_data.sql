@@ -214,8 +214,10 @@ WHERE @demo_cycle_id IS NOT NULL;
 
 INSERT INTO cycle_choices (cycle_id, student_id, course_id, preference_rank)
 SELECT @demo_cycle_id, roster.student_id, offering.course_id,
-       MOD(offering.course_rank - roster.student_rank + offering_count.course_count,
-           offering_count.course_count) + 1
+       MOD(
+           offering.course_rank + offering_count.course_count - MOD(roster.student_rank, offering_count.course_count),
+           offering_count.course_count
+       ) + 1
 FROM (
     SELECT s.student_id, ROW_NUMBER() OVER (ORDER BY s.student_id) AS student_rank
     FROM students s

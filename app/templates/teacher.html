@@ -1,0 +1,311 @@
+{% extends "base.html" %}
+{% block title %}Teacher Desk — Elective Portal{% endblock %}
+{% block content %}
+<h2>Teacher Desk</h2>
+
+<div class="grid">
+  <article>
+    <header><strong>Open Allocation Cycle</strong></header>
+    <form method="post" action="/teacher/cycles/open">
+      <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+      <label>
+        Deadline (IST)
+        <input type="datetime-local" name="deadline_ist" required />
+      </label>
+      <button type="submit">Open New Cycle</button>
+    </form>
+  </article>
+
+  <article>
+    <header><strong>Add Verified Student</strong></header>
+    <form method="post" action="/teacher/students">
+      <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+      <div class="grid">
+        <label>Name <input type="text" name="name" required /></label>
+        <label>USN <input type="text" name="usn" placeholder="DEMO-USN-011" /></label>
+        <label>SR (optional) <input type="text" name="sr" placeholder="DEMO-SR-011" /></label>
+      </div>
+      <div class="grid">
+        <label>CGPA <input type="number" name="cgpa" step="0.01" min="0" max="10" required /></label>
+        <label>Department <input type="text" name="department" value="CSE" required /></label>
+        <label>Semester <input type="text" name="semester" value="V" required /></label>
+      </div>
+      <label>Initial Password (optional) <input type="password" name="password" /></label>
+      <button type="submit">Add Student</button>
+    </form>
+  </article>
+</div>
+
+<article>
+  <header style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem">
+    <strong>Cycle Analytics &amp; Cut-offs</strong>
+    {% if cycles %}
+    <form method="get" action="/teacher" style="margin:0">
+      <input type="hidden" name="q" value="{{ q }}" />
+      <select name="cycle_id" onchange="this.form.submit()" style="margin:0; width:auto">
+        {% for c in cycles %}
+        <option value="{{ c.cycle_id }}" {% if cycle and c.cycle_id == cycle.cycle_id %}selected{% endif %}>
+          Cycle #{{ c.cycle_id }} ({{ c.status }}{% if c.status == 'open' and c.expired %} - expired{% endif %})
+        </option>
+        {% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </header>
+
+  {% if cycle %}
+    <div class="grid" style="margin-bottom:1rem">
+      <div><strong>Status:</strong> {{ cycle.status }}{% if cycle.status == 'open' and cycle.expired %} (deadline passed){% endif %}</div>
+      <div><strong>Roster:</strong> {{ stats.roster_count }} students</div>
+      <div><strong>Submitted:</strong> {{ stats.submitted_count }} / {{ stats.roster_count }} ({{ stats.missing_count }} missing)</div>
+      <div><strong>Total Seats:</strong> {{ stats.total_capacity }}</div>
+    </div>
+
+    <p>
+      <strong>Opened:</strong> <span class="mono">{{ cycle.opened_at | ist_time }}</span> |
+      <strong>Deadline:</strong> <span class="mono">{{ cycle.deadline | ist_time }}</span>
+      {% if cycle.finalized_at %}| <strong>Finalized:</strong> <span class="mono">{{ cycle.finalized_at | ist_time }}</span>{% endif %}
+    </p>
+
+    <div style="display:flex; gap:.75rem; flex-wrap:wrap; align-items:center; margin-bottom:1rem">
+      {% if cycle.status == 'open' %}
+        <form method="post" action="/teacher/cycles/{{ cycle.cycle_id }}/finalize" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+          <button type="submit" style="margin:0; padding:.35rem .8rem">Finalize Cycle #{{ cycle.cycle_id }}</button>
+        </form>
+        <form method="post" action="/teacher/cycles/{{ cycle.cycle_id }}/deadline" style="display:flex; gap:.4rem; margin:0">
+          <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+          <input type="datetime-local" name="deadline_ist" required style="margin:0; padding:.25rem .5rem; width:auto" />
+          <button type="submit" class="outline secondary" style="margin:0; padding:.35rem .8rem">Extend Deadline</button>
+        </form>
+      {% endif %}
+      <form method="post" action="/teacher/cycles/{{ cycle.cycle_id }}/delete" style="display:flex; gap:.4rem; align-items:center; margin:0">
+        <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+        <label style="margin:0; font-size:.85rem"><input type="checkbox" name="confirmation" value="yes" required /> Confirm</label>
+        <button type="submit" class="outline" style="margin:0; padding:.3rem .7rem; color:#c62828; border-color:#c62828">Delete Cycle</button>
+      </form>
+    </div>
+
+    {% if cycle_courses %}
+    <table>
+      <thead>
+        <tr>
+          <th>Code</th>
+          <th>Course</th>
+          <th>Cap</th>
+          <th>Floor</th>
+          <th>1st Choices</th>
+          {% if cycle.status == 'finalized' %}
+            <th>Allocated</th>
+            <th>Final Cut-off</th>
+          {% else %}
+            <th>Est. Cut-off</th>
+            <th>Prev. Cut-off</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in cycle_courses %}
+        <tr>
+          <td class="mono">{{ c.course_code }}</td>
+          <td>{{ c.course_name }}</td>
+          <td>{{ c.capacity }}</td>
+          <td>{{ c.min_cgpa_required }}</td>
+          <td>{{ c.first_choices }}</td>
+          {% if cycle.status == 'finalized' %}
+            <td>{{ c.allocated }} / {{ c.capacity }}</td>
+            <td>{{ c.final_cutoff if c.final_cutoff is not none else '—' }}</td>
+          {% else %}
+            <td>{{ c.estimated_cutoff if c.estimated_cutoff is not none else '—' }}</td>
+            <td>{{ c.previous.final_cutoff if c.previous and c.previous.final_cutoff is not none else '—' }}</td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    {% if outstanding %}
+    <details>
+      <summary>Outstanding Submissions ({{ outstanding|length }} students)</summary>
+      <ul>
+        {% for s in outstanding %}
+        <li><span class="mono">{{ s.usn or s.sr }}</span> — {{ s.name }} (CGPA {{ s.cgpa }})</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  {% else %}
+    <p><em>No cycles created yet.</em></p>
+  {% endif %}
+</article>
+
+{% if latest_allocations %}
+<article>
+  <header><strong>Cycle #{{ cycle.cycle_id }} — Final Allocations</strong></header>
+  <table>
+    <thead>
+      <tr><th>USN</th><th>Student</th><th>CGPA</th><th>Course</th><th>Pref</th><th>Status</th><th>Cut-off</th></tr>
+    </thead>
+    <tbody>
+      {% for a in latest_allocations %}
+      <tr>
+        <td class="mono">{{ a.usn or a.sr }}</td>
+        <td>{{ a.name }}</td>
+        <td>{{ a.cgpa }}</td>
+        <td class="mono">{{ a.course_code or '—' }}</td>
+        <td>{{ a.preference_rank or '—' }}</td>
+        <td>{{ a.status }}</td>
+        <td>{{ a.final_cutoff if a.final_cutoff is not none else '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</article>
+{% endif %}
+
+<article>
+  <header><strong>Elective Courses ({{ courses|length }})</strong></header>
+  {% if courses %}
+  <table>
+    <thead>
+      <tr><th>Code</th><th>Course Name</th><th>Capacity</th><th>Min CGPA</th><th>Tags</th><th>Edit</th></tr>
+    </thead>
+    <tbody>
+      {% for c in courses %}
+      <tr>
+        <td class="mono">{{ c.course_code }}</td>
+        <td>{{ c.course_name }}</td>
+        <td>{{ c.capacity }}</td>
+        <td>{{ c.min_cgpa_required }}</td>
+        <td><small>{{ c.tag_names or '—' }}</small></td>
+        <td>
+          <details style="margin:0">
+            <summary>Edit</summary>
+            <form method="post" action="/teacher/courses" style="margin-top:.5rem">
+              <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+              <input type="hidden" name="course_id" value="{{ c.course_id }}" />
+              <div class="grid">
+                <label>Code <input type="text" name="course_code" value="{{ c.course_code }}" required /></label>
+                <label>Name <input type="text" name="course_name" value="{{ c.course_name }}" required /></label>
+              </div>
+              <label>Description <input type="text" name="description" value="{{ c.description }}" required /></label>
+              <div class="grid">
+                <label>Capacity <input type="number" name="capacity" value="{{ c.capacity }}" min="1" required /></label>
+                <label>Min CGPA <input type="number" name="min_cgpa_required" value="{{ c.min_cgpa_required }}" step="0.01" min="0" max="10" required /></label>
+              </div>
+              {% if tags %}
+              <div class="grid">
+                {% for t in tags %}
+                <label><input type="checkbox" name="tag_ids" value="{{ t.tag_id }}" {% if t.tag_id in c.tag_id_list %}checked{% endif %} /> {{ t.tag_name }}</label>
+                {% endfor %}
+              </div>
+              {% endif %}
+              <button type="submit" style="padding:.25rem .7rem">Save Course</button>
+            </form>
+          </details>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <details>
+    <summary><strong>+ Add Elective Course</strong></summary>
+    <form method="post" action="/teacher/courses" style="margin-top:1rem">
+      <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+      <div class="grid">
+        <label>Course Code <input type="text" name="course_code" required placeholder="24CS560" /></label>
+        <label>Course Name <input type="text" name="course_name" required /></label>
+      </div>
+      <label>Description <input type="text" name="description" required /></label>
+      <div class="grid">
+        <label>Capacity <input type="number" name="capacity" value="30" min="1" required /></label>
+        <label>Min CGPA <input type="number" name="min_cgpa_required" value="0.00" step="0.01" min="0" max="10" required /></label>
+      </div>
+      {% if tags %}
+      <div class="grid">
+        {% for t in tags %}
+        <label><input type="checkbox" name="tag_ids" value="{{ t.tag_id }}" /> {{ t.tag_name }}</label>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <button type="submit" class="secondary">Add Course</button>
+    </form>
+  </details>
+</article>
+
+<article>
+  <header style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem">
+    <strong>Student Roster ({{ total_students }} total)</strong>
+    <form method="get" action="/teacher" style="display:flex; gap:.5rem; align-items:center; margin:0">
+      <input type="search" name="q" value="{{ q }}" placeholder="Search name, USN, dept..." style="margin:0; padding:.35rem .75rem .35rem 2.5rem; width:250px" />
+      <button type="submit" class="outline" style="margin:0; padding:.35rem .8rem; width:auto">Search</button>
+    </form>
+  </header>
+  <table>
+    <thead>
+      <tr><th>USN / SR</th><th>Name</th><th>CGPA</th><th>Dept / Sem</th><th>Account &amp; Login</th><th>Edit / Verify</th></tr>
+    </thead>
+    <tbody>
+      {% for s in students %}
+      <tr>
+        <td class="mono">{{ s.usn or s.sr }}</td>
+        <td>{{ s.name }}</td>
+        <td>{{ s.cgpa }}</td>
+        <td>{{ s.department }} / {{ s.semester }}</td>
+        <td>
+          <form method="post" action="/teacher/students/{{ s.student_id }}/account" style="display:flex; gap:.3rem; align-items:center; margin:0">
+            <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+            <input type="password" name="password" placeholder="{{ 'Reset password' if s.account_status == 'Active' else 'Set password' }}" required style="margin:0; padding:.2rem .4rem; width:130px; font-size:.85rem" />
+            <button type="submit" class="outline" style="margin:0; padding:.2rem .5rem; font-size:.8rem">
+              {{ 'Reset' if s.account_status == 'Active' else 'Create Login' }}
+            </button>
+          </form>
+        </td>
+        <td>
+          <div style="display:flex; gap:.4rem; align-items:center">
+            {% if not s.cgpa_verified %}
+              <form method="post" action="/teacher/students/{{ s.student_id }}/verify" style="margin:0">
+                <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+                <button type="submit" class="outline" style="padding:.2rem .5rem; margin:0; font-size:.8rem">Verify</button>
+              </form>
+            {% endif %}
+            <details style="margin:0">
+              <summary style="font-size:.85rem">Edit</summary>
+              <form method="post" action="/teacher/students" style="margin-top:.5rem; min-width:260px">
+                <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+                <input type="hidden" name="student_id" value="{{ s.student_id }}" />
+                <label style="font-size:.85rem">Name
+                  <input type="text" name="name" value="{{ s.name }}" required style="margin-bottom:.4rem" />
+                </label>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:.4rem">
+                  <label style="font-size:.85rem">USN
+                    <input type="text" name="usn" value="{{ s.usn or '' }}" placeholder="USN" style="margin-bottom:.4rem" />
+                  </label>
+                  <label style="font-size:.85rem">SR
+                    <input type="text" name="sr" value="{{ s.sr or '' }}" placeholder="SR" style="margin-bottom:.4rem" />
+                  </label>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:.4rem">
+                  <label style="font-size:.85rem">CGPA
+                    <input type="number" name="cgpa" value="{{ s.cgpa }}" step="0.01" min="0" max="10" required style="margin-bottom:.4rem; min-width:75px" />
+                  </label>
+                  <label style="font-size:.85rem">Dept
+                    <input type="text" name="department" value="{{ s.department }}" required style="margin-bottom:.4rem" />
+                  </label>
+                  <label style="font-size:.85rem">Sem
+                    <input type="text" name="semester" value="{{ s.semester }}" required style="margin-bottom:.4rem" />
+                  </label>
+                </div>
+                <button type="submit" style="padding:.3rem .7rem; margin-top:.2rem">Save</button>
+              </form>
+            </details>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</article>
+{% endblock %}

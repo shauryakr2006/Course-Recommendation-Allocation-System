@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Database Viewer — Elective Portal{% endblock %}
+{% block content %}
+<h2>{% if user.role == 'god' %}God Mode — Full Database Inspector{% else %}Teacher — Scoped DB Views{% endif %}</h2>
+
+{% if user.role == 'god' %}
+<article>
+  <header><strong>Create Teacher Account</strong></header>
+  <form method="post" action="/god/teachers">
+    <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+    <div class="grid">
+      <label>Username <input type="text" name="username" required placeholder="lecturer" /></label>
+      <label>Password <input type="password" name="password" required minlength="4" /></label>
+    </div>
+    <button type="submit">Add Teacher</button>
+  </form>
+</article>
+{% endif %}
+
+<article>
+  <header>
+    <form method="get" action="{{ base_path }}" style="display:flex; gap:.75rem; align-items:center; margin:0">
+      <label style="margin:0">
+        Table / View:
+        <select name="table" onchange="this.form.submit()" style="width:auto; display:inline-block; margin-left:.5rem">
+          {% for t in tables %}
+          <option value="{{ t }}" {% if t == selected %}selected{% endif %}>{{ t }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <span class="mono">Page {{ page }}</span>
+      {% if page > 1 %}
+        <a href="{{ base_path }}?table={{ selected }}&page={{ page - 1 }}">Prev</a>
+      {% endif %}
+      {% if rows|length == 50 %}
+        <a href="{{ base_path }}?table={{ selected }}&page={{ page + 1 }}">Next</a>
+      {% endif %}
+    </form>
+  </header>
+
+  {% if rows %}
+  <div style="overflow-x:auto">
+    <table>
+      <thead>
+        <tr>
+          {% for col in columns %}<th class="mono">{{ col }}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          {% for col in columns %}<td>{{ row[col] }}</td>{% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p><em>No rows found in {{ selected or 'selection' }}.</em></p>
+  {% endif %}
+</article>
+{% endblock %}

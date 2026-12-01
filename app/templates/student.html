@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}Student Dashboard — Elective Portal{% endblock %}
+{% block content %}
+<article>
+  <header>
+    <strong>{{ student.name }}</strong>
+    <span class="mono" style="margin-left:.5rem">({{ student.usn or student.sr }})</span>
+  </header>
+  <div class="grid">
+    <div><strong>Department:</strong> {{ student.department }} ({{ student.semester }} Sem)</div>
+    <div><strong>CGPA:</strong> {{ student.cgpa }}</div>
+    <div>
+      <strong>Verification:</strong>
+      {% if student.cgpa_verified %}
+        <span style="color:#2e7d32">Verified</span>
+      {% else %}
+        <span style="color:#c62828">Pending Teacher Approval</span>
+      {% endif %}
+    </div>
+  </div>
+</article>
+
+{% if cycles %}
+<article>
+  <header style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.5rem">
+    <strong>Allocation Cycle</strong>
+    <form method="get" action="/student" style="margin:0">
+      <select name="cycle_id" onchange="this.form.submit()" style="margin:0; width:auto">
+        {% for c in cycles %}
+        <option value="{{ c.cycle_id }}" {% if cycle and c.cycle_id == cycle.cycle_id %}selected{% endif %}>
+          Cycle #{{ c.cycle_id }} ({{ c.status }}{% if c.status == 'open' and c.expired %} - closed{% endif %})
+        </option>
+        {% endfor %}
+      </select>
+    </form>
+  </header>
+
+  {% if cycle and cycle.status == 'finalized' and result %}
+    <p>
+      <strong>Status:</strong> {{ result.status }}
+      {% if result.course_code %}
+        — <span class="mono">{{ result.course_code }}</span> {{ result.course_name }}
+        (Preference #{{ result.preference_rank }}, Cut-off: {{ result.final_cutoff }})
+      {% endif %}
+    </p>
+    <p><small>{{ result.explanation }}</small></p>
+  {% elif cycle and can_edit %}
+    <p>
+      <strong>Cycle #{{ cycle.cycle_id }}</strong> —
+      Deadline: <span class="mono">{{ cycle.deadline | ist_time }}</span>
+      {% if submitted_at %}| <small>Last submitted: {{ submitted_at | ist_time }}</small>{% endif %}
+    </p>
+    {% if not student.cgpa_verified %}
+      <p><em>Your CGPA must be verified by a teacher before you can participate in a cycle.</em></p>
+    {% else %}
+      <form method="post" action="/student/preferences">
+        <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+        <input type="hidden" name="cycle_id" value="{{ cycle.cycle_id }}" />
+        <table>
+          <thead>
+            <tr><th>Code</th><th>Course</th><th>Min CGPA</th><th>Capacity</th><th>Rank (1..{{ cycle_courses|length }})</th></tr>
+          </thead>
+          <tbody>
+            {% for c in cycle_courses %}
+            <tr>
+              <td class="mono">{{ c.course_code }}</td>
+              <td>{{ c.course_name }}</td>
+              <td>{{ c.min_cgpa_required }}</td>
+              <td>{{ c.capacity }}</td>
+              <td style="width:120px">
+                <input type="number"
+                       name="rank_{{ c.course_id }}"
+                       min="1"
+                       max="{{ cycle_courses|length }}"
+                       value="{{ choices_map.get(c.course_id, loop.index) }}"
+                       required />
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <button type="submit">Submit Complete Ranking</button>
+      </form>
+    {% endif %}
+  {% elif cycle %}
+    <p><em>Cycle #{{ cycle.cycle_id }} preference window is closed.</em></p>
+    {% if choices_map %}
+      <p><small>Submitted rankings are locked and awaiting teacher finalization.</small></p>
+    {% endif %}
+  {% endif %}
+</article>
+{% else %}
+<article>
+  <header><strong>Allocation Cycle</strong></header>
+  <p><em>No allocation cycle is currently open for your cohort.</em></p>
+</article>
+{% endif %}
+
+<article>
+  <header><strong>Interest Tags &amp; Recommendations</strong></header>
+  <form method="post" action="/student/tags">
+    <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+    <p><small>Enter priority ranks (1, 2, 3...) for tags you want to prioritize; leave others blank.</small></p>
+    <div class="grid">
+      {% for t in tags %}
+      <label>
+        {{ t.tag_name }}
+        <input type="number"
+               name="tag_rank_{{ t.tag_id }}"
+               min="1"
+               max="{{ tags|length }}"
+               value="{{ selected_tags.get(t.tag_id, '') }}"
+               placeholder="—" />
+      </label>
+      {% endfor %}
+    </div>
+    <button type="submit" class="secondary">Save Interest Tags</button>
+  </form>
+
+  <hr />
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.75rem;">
+    <strong>Eligible Recommended Courses</strong>
+    <select name="tag_id"
+            style="width:auto; margin:0;"
+            hx-get="/student/recommendations"
+            hx-target="#recommendations-box"
+            hx-trigger="change">
+      <option value="">All matched tags</option>
+      {% for t in tags %}
+      <option value="{{ t.tag_id }}" {% if active_tag_id == t.tag_id %}selected{% endif %}>
+        {{ t.tag_name }}
+      </option>
+      {% endfor %}
+    </select>
+  </div>
+  <div id="recommendations-box">
+    {% if recommendations %}
+    <table>
+      <thead>
+        <tr><th>Code</th><th>Course</th><th>Min CGPA</th><th>Capacity</th><th>Matched Tags</th></tr>
+      </thead>
+      <tbody>
+        {% for r in recommendations %}
+        <tr>
+          <td class="mono">{{ r.course_code }}</td>
+          <td>{{ r.course_name }}</td>
+          <td>{{ r.min_cgpa_required }}</td>
+          <td>{{ r.capacity }}</td>
+          <td>{{ r.matched_tags }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p><em>Rank interest tags above to see eligible course recommendations.</em></p>
+    {% endif %}
+  </div>
+</article>
+{% endblock %}
