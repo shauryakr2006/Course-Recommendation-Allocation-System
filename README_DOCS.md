@@ -1,6 +1,6 @@
 # Portal operations and verification
 
-The [quick start](./README.md) describes setup, local account provisioning and the demonstration workflow. Live requests use parameterized PyMySQL queries, with transactions controlled by Flask. The mysql CLI is only used to load allowlisted schema/fixture scripts. No import-time SQL or JEMS credential exchange occurs.
+The [quick start](./README.md) describes setup, local account provisioning and the demonstration workflow. Live requests use parameterized PyMySQL queries, with transactions controlled by Flask. The explicit `setup-live` command loads the live schema and additive sample roster/catalog. `setup-sandbox` seeds the 100-student preference fixture only if all tables it resets are empty; otherwise it preserves existing sandbox data. Neither setup command creates student login accounts. No import-time SQL or JEMS credential exchange occurs.
 
 ### Access boundaries
 

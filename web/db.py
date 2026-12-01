@@ -37,7 +37,7 @@ def transaction(area='live'):
 
 
 def run_script(area, filename):
-    if filename not in (SCRIPTS if area == 'sandbox' else {'portal.sql'}):
+    if filename not in (SCRIPTS if area == 'sandbox' else {'portal.sql', 'portal_sample_data.sql'}):
         raise ValueError('Unknown setup script')
     sql = (SQL / filename).read_text(encoding='utf-8')
     if area == 'sandbox':

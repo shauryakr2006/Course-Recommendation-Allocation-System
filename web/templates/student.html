@@ -1,10 +1,124 @@
-{% extends 'base.html' %}{% block title %}Student dashboard{% endblock %}{% block nav %}<a href="#profile">Profile</a><a href="#preferences">Preferences</a><a href="#allocation">Allocation</a>{% endblock %}
-{% block content %}{% set cycle = state.cycle %}{% set profile = student %}<div class="hero"><div><p class="eyebrow">Student workspace</p><h1>{{ student.name }}</h1><p>Your academic record, preferences and allocation.</p></div>{{ cycle_picker(state) }}</div>
-<section id="profile" class="panel"><h2>Academic profile</h2><dl class="facts">{% for label, key in [('USN','usn'),('SR number','sr'),('CGPA','cgpa'),('Department','department'),('Semester','semester')] %}<div><dt>{{ label }}</dt><dd>{{ profile[key] if profile[key] is not none else '—' }}</dd></div>{% endfor %}</dl>{% if cycle and state.student and state.student.cgpa != student.cgpa %}<p>CGPA recorded for cycle {{ cycle.cycle_id }}: <strong>{{ state.student.cgpa }}</strong>. Allocation uses this cycle snapshot, not subsequent changes.</p>{% endif %}</section>
-<section id="preferences" class="panel"><p class="eyebrow">01 / Preferences</p><h2>Course ranking</h2>{% if not cycle %}<p>No elective cycle is available yet.</p>{% else %}<p>Cycle {{ cycle.cycle_id }} <span class="badge">{{ 'Finalized' if cycle.status == 'finalized' else ('Deadline passed' if cycle.expired else 'Open') }}</span></p><p>Deadline: <strong>{{ cycle.deadline }} UTC</strong></p>
-<p>Allocation follows descending cycle CGPA. For equal CGPAs, the lower lottery number goes first. The draw is fixed when the cycle opens; submitting earlier does not break a tie.{% if state.student and state.student.tie_draw is defined and state.student.tie_draw is not none %} Your lottery number: <strong>{{ state.student.tie_draw }}</strong>.{% endif %}</p>
-{% if state.submitted_at %}<p class="notice">Preferences submitted: {{ state.submitted_at }} UTC.</p>{% else %}<p class="notice">No preferences submitted for this cycle.</p>{% endif %}
-{% if state.can_edit and state.courses %}<p>Rank every course once. Rank 1 is your first choice. You may revise your submission before the deadline.</p><form method="post" action="/preferences" data-ranking>{{ csrf() }}<input type="hidden" name="cycle_id" value="{{ cycle.cycle_id }}"><ol class="rank-list">{% for course in state.courses %}{% set pos = loop.index0 %}<li><label>Rank {{ loop.index }}<select required name="course_id">{% for opt in state.courses %}<option value="{{ opt.course_id }}" {% if (state.choices[pos] if state.choices else course.course_id)|string == opt.course_id|string %}selected{% endif %}>{{ opt.course_code }} · {{ opt.course_name }}</option>{% endfor %}</select></label><div class="moves" hidden><button type="button" class="secondary" data-step="-1" aria-label="Move course at rank {{ loop.index }} up">↑ Up</button><button type="button" class="secondary" data-step="1" aria-label="Move course at rank {{ loop.index }} down">↓ Down</button></div></li>{% endfor %}</ol><p class="sr-only" aria-live="polite" data-rank-status></p><label class="check"><input required type="checkbox" name="confirmation" value="yes"> I confirm this is my preferred order for cycle {{ cycle.cycle_id }}.</label><button>Submit preferences</button></form>
-{% elif state.choices %}<h3>Submitted order</h3><ol>{% for id in state.choices %}{% for c in state.courses if c.course_id|string == id|string %}<li>{{ c.course_code }} · {{ c.course_name }}</li>{% endfor %}{% endfor %}</ol>{% elif not state.eligible %}<p>You are not on the roster for this cycle.</p>{% else %}<p>Ranking is unavailable for this cycle.</p>{% endif %}
-<h3>Elective catalog</h3><div class="cards">{% for c in state.courses %}<article><p class="eyebrow">{{ c.course_code }}</p><h4>{{ c.course_name }}</h4><p>{{ c.description or 'No description available.' }}</p><small>{{ c.capacity }} seats</small></article>{% else %}<p>No courses published.</p>{% endfor %}</div>{% endif %}</section>
-<section id="allocation" class="panel"><p class="eyebrow">02 / Outcome</p><h2>My allocation</h2>{% set r = state.result %}{% if r and r.course_id %}<p class="badge">Allocated · Preference {{ r.preference_rank }}</p><h3>{{ r.course_code }} · {{ r.course_name }}</h3>{% for c in state.courses if c.course_id|string == r.course_id|string %}<p>{{ c.description }}</p><p>Final cut-off CGPA: <strong>{{ c.final_cutoff if c.final_cutoff is not none else '—' }}</strong></p>{% endfor %}<p>{{ r.explanation }}</p>{% elif r %}<p>Not allocated. {{ r.explanation }}</p>{% elif cycle and cycle.status != 'finalized' %}<p>Pending. Results appear after the teacher finalizes allocation.</p>{% else %}<p>No allocation result is available.</p>{% endif %}</section>{% endblock %}
+{% extends 'base.html' %}
+{% block title %}Student dashboard{% endblock %}
+{% block nav %}
+  <a class="nav-tab" href="#profile">Profile</a>
+  <a class="nav-tab" href="#preferences">Preferences</a>
+  <a class="nav-tab" href="#allocation">Allocation</a>
+{% endblock %}
+
+{% block content %}
+  {% set cycle = state.cycle %}
+  {% set profile = student %}
+  <div class="hero">
+    <div>
+      <p class="eyebrow">Student workspace</p>
+      <h1>{{ student.name }}</h1>
+      <p>Your academic record, preferences and allocation.</p>
+    </div>
+    {{ cycle_picker(state) }}
+  </div>
+
+  <section id="profile" class="panel">
+    <h2>Academic profile</h2>
+    <dl class="facts">
+      {% for label, key in [('USN','usn'),('SR number','sr'),('CGPA','cgpa'),('Department','department'),('Semester','semester')] %}
+        <div><dt>{{ label }}</dt><dd>{{ profile[key] if profile[key] is not none else '—' }}</dd></div>
+      {% endfor %}
+    </dl>
+    {% if cycle and state.student and state.student.cgpa != student.cgpa %}
+      <p>CGPA recorded for cycle {{ cycle.cycle_id }}: <strong>{{ state.student.cgpa }}</strong>. Allocation uses this cycle snapshot, not subsequent changes.</p>
+    {% endif %}
+  </section>
+
+  <section id="preferences" class="panel">
+    <p class="eyebrow">01 / Preferences</p>
+    <h2>Course ranking</h2>
+    {% if not cycle %}
+      <p>No elective cycle is available yet.</p>
+    {% else %}
+      <p>Cycle {{ cycle.cycle_id }} <span class="badge">{{ 'Finalized' if cycle.status == 'finalized' else ('Deadline passed' if cycle.expired else 'Open') }}</span></p>
+      <p>Deadline: <strong>{{ cycle.deadline }} UTC</strong></p>
+      <p>Allocation follows descending cycle CGPA. For equal CGPAs, the lower lottery number goes first. The draw is fixed when the cycle opens; submitting earlier does not break a tie.{% if state.student and state.student.tie_draw is defined and state.student.tie_draw is not none %} Your lottery number: <strong>{{ state.student.tie_draw }}</strong>.{% endif %}</p>
+      {% if state.submitted_at %}
+        <p class="notice">Preferences submitted: {{ state.submitted_at }} UTC.</p>
+      {% else %}
+        <p class="notice">No preferences submitted for this cycle.</p>
+      {% endif %}
+      {% if state.can_edit and state.courses %}
+        <p>Rank every course once. Rank 1 is your first choice. You may revise your submission before the deadline.</p>
+        <form method="post" action="/preferences" data-ranking>
+          {{ csrf() }}
+          <input type="hidden" name="cycle_id" value="{{ cycle.cycle_id }}">
+          <ol class="rank-list">
+            {% for course in state.courses %}
+              {% set pos = loop.index0 %}
+              <li>
+                <label>Rank {{ loop.index }}
+                  <select required name="course_id">
+                    {% for opt in state.courses %}
+                      <option value="{{ opt.course_id }}" {% if (state.choices[pos] if state.choices else course.course_id)|string == opt.course_id|string %}selected{% endif %}>{{ opt.course_code }} · {{ opt.course_name }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <div class="moves" hidden>
+                  <button type="button" class="secondary" data-step="-1" aria-label="Move course at rank {{ loop.index }} up">↑ Up</button>
+                  <button type="button" class="secondary" data-step="1" aria-label="Move course at rank {{ loop.index }} down">↓ Down</button>
+                </div>
+              </li>
+            {% endfor %}
+          </ol>
+          <p class="sr-only" aria-live="polite" data-rank-status></p>
+          <label class="check"><input required type="checkbox" name="confirmation" value="yes"> I confirm this is my preferred order for cycle {{ cycle.cycle_id }}.</label>
+          <button>Submit preferences</button>
+        </form>
+      {% elif state.choices %}
+        <h3>Submitted order</h3>
+        <ol>
+          {% for id in state.choices %}
+            {% for c in state.courses if c.course_id|string == id|string %}
+              <li>{{ c.course_code }} · {{ c.course_name }}</li>
+            {% endfor %}
+          {% endfor %}
+        </ol>
+      {% elif not state.eligible %}
+        <p>You are not on the roster for this cycle.</p>
+      {% else %}
+        <p>Ranking is unavailable for this cycle.</p>
+      {% endif %}
+      <h3>Elective catalog</h3>
+      <div class="cards">
+        {% for c in state.courses %}
+          <article>
+            <p class="eyebrow">{{ c.course_code }}</p>
+            <h4>{{ c.course_name }}</h4>
+            <p>{{ c.description or 'No description available.' }}</p>
+            <small>{{ c.capacity }} seats</small>
+          </article>
+        {% else %}
+          <p>No courses published.</p>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </section>
+
+  <section id="allocation" class="panel">
+    <p class="eyebrow">02 / Outcome</p>
+    <h2>My allocation</h2>
+    {% set r = state.result %}
+    {% if r and r.course_id %}
+      <p class="badge">Allocated · Preference {{ r.preference_rank }}</p>
+      <h3>{{ r.course_code }} · {{ r.course_name }}</h3>
+      {% for c in state.courses if c.course_id|string == r.course_id|string %}
+        <p>{{ c.description }}</p>
+        <p>Final cut-off CGPA: <strong>{{ c.final_cutoff if c.final_cutoff is not none else '—' }}</strong></p>
+      {% endfor %}
+      <p>{{ r.explanation }}</p>
+    {% elif r %}
+      <p>Not allocated. {{ r.explanation }}</p>
+    {% elif cycle and cycle.status != 'finalized' %}
+      <p>Pending. Results appear after the teacher finalizes allocation.</p>
+    {% else %}
+      <p>No allocation result is available.</p>
+    {% endif %}
+  </section>
+{% endblock %}

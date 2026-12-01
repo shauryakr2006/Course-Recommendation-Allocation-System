@@ -254,15 +254,32 @@ def install(app):
 
     @app.cli.command('setup-live')
     def setup_live():
-        """Install additive live tables in an explicitly provisioned database."""
+        """Install live tables and additive sample records."""
         db.run_script('live', 'portal.sql')
-        click.echo('Live schema ready. No demo data loaded.')
+        db.run_script('live', 'portal_sample_data.sql')
+        click.echo('Live schema and sample data ready.')
 
     @app.cli.command('setup-sandbox')
     def setup_sandbox():
-        """Install lab routines in the isolated sandbox (no data reset)."""
+        """Install lab routines and seed an empty sandbox with the 100-student demo."""
         db.run_sandbox_script('schema.sql')
-        click.echo('Sandbox ready. Select Reset in the sandbox to load a fixture.')
+        with db.transaction('sandbox') as cur:
+            cur.execute(
+                'SELECT '
+                '(SELECT COUNT(*) FROM allocations) AS allocations, '
+                '(SELECT COUNT(*) FROM student_course_preferences) AS course_preferences, '
+                '(SELECT COUNT(*) FROM student_tag_preferences) AS tag_preferences, '
+                '(SELECT COUNT(*) FROM course_tag_map) AS course_tag_map, '
+                '(SELECT COUNT(*) FROM course_tags) AS course_tags, '
+                '(SELECT COUNT(*) FROM courses) AS courses, '
+                '(SELECT COUNT(*) FROM students) AS students'
+            )
+            has_data = any(cur.fetchone().values())
+        if has_data:
+            click.echo('Sandbox schema ready; existing sandbox data was preserved.')
+            return
+        db.run_sandbox_script('dataset_100_students.sql')
+        click.echo('Sandbox schema and 100-student preference demo ready.')
 
     @app.cli.command('account')
     @click.argument('role', type=click.Choice(['student','teacher']))

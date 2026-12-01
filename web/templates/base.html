@@ -1,7 +1,68 @@
-{% macro csrf() %}<input type="hidden" name="csrf" value="{{ session.csrf }}">{% endmacro %}
-{% macro cycle_picker(state) %}
-{% if state.cycles %}<form class="picker" action="/" method="get"><label>Report cycle<select name="cycle_id">{% for c in state.cycles %}<option value="{{ c.cycle_id }}" {% if state.cycle and c.cycle_id == state.cycle.cycle_id %}selected{% endif %}>Cycle {{ c.cycle_id }} · {{ c.status|capitalize }}</option>{% endfor %}</select></label><button class="secondary">View cycle</button></form>{% endif %}
+{% macro csrf() %}
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
 {% endmacro %}
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{% block title %}Elective portal{% endblock %} · Elective Desk</title><link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/portal.css') }}"><script defer src="{{ url_for('static', filename='js/portal.js') }}"></script></head>
-<body><a class="skip" href="#main">Skip to content</a><header><div class="bar"><a class="brand" href="/"><span class="mark" aria-hidden="true">E</span> Elective Desk</a><nav aria-label="Portal navigation">{% block nav %}{% endblock %}{% block logout %}<form action="/logout" method="post">{{ csrf() }}<button class="quiet">Sign out</button></form>{% endblock %}</nav></div></header>
-<main id="main">{% for category, message in get_flashed_messages(with_categories=true) %}<p class="notice {{ category }}" role="{{ 'alert' if category in ['error','danger'] else 'status' }}">{{ message }}</p>{% endfor %}{% if error is defined and error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}{% block content %}{% endblock %}</main><footer>Elective Desk <span>Academic affairs · Course allocation</span></footer></body></html>
+
+{% macro cycle_picker(state) %}
+  {% if state.cycles %}
+    <form class="picker" action="/" method="get">
+      <label>Report cycle
+        <select name="cycle_id">
+          {% for c in state.cycles %}
+            <option value="{{ c.cycle_id }}" {% if state.cycle and c.cycle_id == state.cycle.cycle_id %}selected{% endif %}>Cycle {{ c.cycle_id }} · {{ c.status|capitalize }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="secondary">View cycle</button>
+    </form>
+  {% endif %}
+{% endmacro %}
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Elective portal{% endblock %} · Elective Desk</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/portal.css') }}">
+    <script defer src="{{ url_for('static', filename='js/icons.js') }}"></script>
+    <script defer src="{{ url_for('static', filename='js/portal.js') }}"></script>
+  </head>
+  <body class="portal-page">
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="header-inner">
+        <div class="header-top">
+          <a class="logo-wrap" href="/" aria-label="Course Recommendation & Allocation System home">
+            <span class="logo-icon"><span data-icon="graduation-cap"></span></span>
+            <span class="logo-title">Elective Allocation Portal</span>
+          </a>
+          <div class="header-controls">
+            {% block logout %}
+              <form action="/logout" method="post">
+                {{ csrf() }}
+                <button class="btn btn-ghost">Sign out</button>
+              </form>
+            {% endblock %}
+          </div>
+        </div>
+        <nav class="nav-tabs" aria-label="Portal navigation">
+          {% block nav %}{% endblock %}
+        </nav>
+      </div>
+    </header>
+    <main id="main" class="site-main">
+      {% for category, message in get_flashed_messages(with_categories=true) %}
+        <p class="notice {{ category }}" role="{{ 'alert' if category in ['error','danger'] else 'status' }}">{{ message }}</p>
+      {% endfor %}
+      {% if error is defined and error %}
+        <p class="notice error" role="alert">{{ error }}</p>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="portal-footer">
+      <span>Elective Allocation Portal</span>
+      <span>Academic affairs · Course allocation</span>
+    </footer>
+  </body>
+</html>

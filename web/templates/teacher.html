@@ -1,49 +1,228 @@
 {% extends 'base.html' %}
 {% block title %}Teacher dashboard{% endblock %}
-{% block nav %}<a href="#cycle">Cycles</a><a href="#reports">Reports</a><a href="#records">Records</a><a href="/sandbox">Demo sandbox ↗</a>{% endblock %}
+{% block nav %}
+  <a class="nav-tab" href="#cycle">Cycles</a>
+  <a class="nav-tab" href="#reports">Reports</a>
+  <a class="nav-tab" href="#records">Records</a>
+  <a class="nav-tab" href="/sandbox">Demo sandbox ↗</a>
+{% endblock %}
+
 {% macro record_form(kind, row) %}
-<form method="post" action="/teacher/{{ kind }}" class="fields">{{ csrf() }}
-{% if row %}<input type="hidden" name="{{ kind }}_id" value="{{ row[kind ~ '_id'] }}">{% endif %}
-{% if kind == 'student' %}
-<label>Name<input name="name" required maxlength="100" value="{{ row.get('name') or '' }}"></label>
-<label>USN<input name="usn" maxlength="32" value="{{ row.get('usn') or '' }}"></label>
-<label>SR number<input name="sr" maxlength="32" value="{{ row.get('sr') or '' }}"></label>
-<label>CGPA<input type="number" required name="cgpa" min="0" max="10" step="0.01" value="{{ row.get('cgpa','') }}"></label>
-<label>Department<input required name="department" maxlength="50" value="{{ row.get('department') or '' }}"></label>
-<label>Semester<input required name="semester" maxlength="10" value="{{ row.get('semester') or '' }}"></label>
-{% else %}
-<label>Course code<input required name="course_code" maxlength="20" value="{{ row.get('course_code') or '' }}"></label>
-<label>Course name<input required name="course_name" maxlength="100" value="{{ row.get('course_name') or '' }}"></label>
-<label>Seat capacity<input type="number" required min="1" name="capacity" value="{{ row.get('capacity','') }}"></label>
-<label class="wide">Description<textarea required name="description" maxlength="2000" rows="2">{{ row.get('description') or '' }}</textarea></label>
-{% endif %}<div class="wide"><button>{{ 'Save changes' if row else 'Add ' ~ kind }}</button></div></form>{% endmacro %}
-{% block content %}{% set cycle = state.cycle %}{% set stats = state.stats %}{% set final = cycle and cycle.status == 'finalized' %}
-<div class="hero"><div><p class="eyebrow">Teacher workspace</p><h1>Allocation desk</h1><p>Manage the elective window, review demand and publish results.</p></div>{{ cycle_picker(state) }}</div>
-<section class="panel" id="cycle"><p class="eyebrow">01 / Cycle control</p><h2>Preference window</h2>
-{% if cycle %}<p>Cycle {{ cycle.cycle_id }} <span class="badge">{{ 'Finalized' if final else ('Awaiting allocation' if cycle.expired else 'Accepting preferences') }}</span></p><p>Submission deadline: <strong>{{ cycle.deadline }} UTC</strong>{% if final and cycle.finalized_at %} · Published {{ cycle.finalized_at }} UTC{% endif %}</p>
-{% if not final %}<div class="cards"><article><h3>Extend submission window</h3><form action="/teacher/extend" method="post" class="stack">{{ csrf() }}<input type="hidden" name="cycle_id" value="{{ cycle.cycle_id }}"><label>New deadline (UTC)<input type="datetime-local" required name="deadline"></label><button class="secondary">Extend deadline</button></form></article>
-<article><h3>Publish final allocation</h3>{% if cycle.expired and stats.missing_count %}<p>{{ stats.missing_count }} student(s) still need to rank their courses. Extend the deadline to collect missing submissions before finalizing.</p>{% elif cycle.expired %}<p>Allocation uses the cycle roster, capacities and submitted rankings. This publishes the final results.</p><form action="/teacher/finalize" method="post">{{ csrf() }}<input type="hidden" name="cycle_id" value="{{ cycle.cycle_id }}"><label class="check"><input required type="checkbox" name="confirmation" value="yes"> I confirm final allocation for cycle {{ cycle.cycle_id }}.</label><button>Finalize allocation</button></form>{% else %}<p>Final allocation becomes available after the submission deadline.</p>{% endif %}</article></div>{% endif %}
-{% else %}<p>No cycle published yet. Check the roster and course capacities before opening the first window.</p>{% endif %}
-{% if not (state.cycles|selectattr('status','equalto','open')|list) %}<article><h3>Open a new cycle</h3><p>Publish the current roster and course offerings for a new preference window.</p><form action="/teacher/open" method="post" class="picker">{{ csrf() }}<label>Submission deadline (UTC)<input type="datetime-local" required name="deadline"></label><button>Open cycle</button></form></article>{% endif %}</section>
-<section class="panel" id="reports"><p class="eyebrow">02 / Cycle reports</p><h2>{{ 'Final allocation report' if final else 'Live demand report' }}</h2>
-{% if not cycle %}<p>Reports will appear once a cycle is open.</p>{% else %}
-<dl class="facts metrics">{% for k,label in [('roster_count','Students'),('submitted_count','Submitted'),('missing_count','Not submitted'),('total_capacity','Seats')] %}<div><dt>{{ label }}</dt><dd>{{ stats[k] }}</dd></div>{% endfor %}</dl>
-{% if not final %}
-<p>Report as of <strong>{{ state.as_of }} UTC</strong>.</p>
-<h3>Outstanding submissions</h3>
-{% if state.outstanding %}
-<p>{% if cycle.expired %}The deadline has passed. Contact the students below and extend the deadline so they can submit.{% else %}These students have not yet submitted. Use their roster identifiers to follow up before the deadline.{% endif %}</p>
-<div class="scroll"><table><caption>Students to contact · Cycle {{ cycle.cycle_id }}</caption>
-<thead><tr><th scope="col">Name</th><th scope="col">USN</th><th scope="col">SR number</th><th scope="col">Department</th><th scope="col">Semester</th></tr></thead>
-<tbody>{% for s in state.outstanding %}<tr><th scope="row">{{ s.name }}</th><td>{{ s.usn or '—' }}</td><td>{{ s.sr or '—' }}</td><td>{{ s.department }}</td><td>{{ s.semester }}</td></tr>{% endfor %}</tbody></table></div>
-{% else %}<p>No outstanding submissions.</p>{% endif %}
-{% endif %}
-<p>Students are processed by descending cycle CGPA. For equal CGPAs, the lower lottery number goes first. The draw is fixed when the cycle opens; submitting earlier does not break a tie.</p>
-{% if final %}<p>Final cut-off is the lowest CGPA allocated to each course in this cycle. Select an earlier cycle above to compare historical outcomes.</p>{% else %}<p class="notice"><strong>Estimated, not final.</strong> Estimates reflect current submissions and may change. They are never eligibility thresholds. Select a finalized cycle above for historical cut-offs.</p>{% endif %}
-<div class="scroll"><table><caption>Course demand and {{ 'final' if final else 'estimated' }} cut-offs · Cycle {{ cycle.cycle_id }}</caption><thead><tr><th scope="col">Course</th><th scope="col">Capacity</th><th scope="col">First choices</th><th scope="col">Demand by preference rank</th>{% if final %}<th scope="col">Allocated</th>{% endif %}<th scope="col">{{ 'Final' if final else 'Estimated' }} cut-off</th>{% if not final %}<th scope="col">Previous final cut-off</th>{% endif %}</tr></thead><tbody>
-{% for c in state.courses %}<tr><th scope="row">{{ c.course_code }}<small>{{ c.course_name }}</small></th><td>{{ c.capacity }}</td><td>{{ c.first_choices }}</td><td>{% for rank, n in c.demand_by_rank|dictsort %}<div class="rank-bar"><span>#{{ rank }}</span><meter min="0" max="{{ [stats.submitted_count,1]|max }}" value="{{ n }}" aria-label="Rank {{ rank }} demand"></meter><span>{{ n }}</span></div>{% else %}No submissions{% endfor %}</td>{% if final %}<td>{{ c.allocated }}</td>{% endif %}{% set cutoff = c.final_cutoff if final else c.estimated_cutoff %}<td>{{ cutoff if cutoff is not none else '—' }}</td>
-{% if not final %}<td>{% if c.previous %}{{ c.previous.final_cutoff if c.previous.final_cutoff is not none else 'No cut-off' }}<small><a href="/?cycle_id={{ c.previous.cycle_id }}">Cycle {{ c.previous.cycle_id }} report</a></small>{% else %}No previous cycle{% endif %}</td>{% endif %}</tr>{% else %}<tr><td colspan="6">No courses in this cycle.</td></tr>{% endfor %}</tbody></table></div><small>— means no cut-off is available.</small>
-<h3>Allocation results</h3>{% if state.results and final %}<div class="scroll"><table><caption>Published student outcomes · Cycle {{ cycle.cycle_id }}</caption><thead><tr><th scope="col">Student</th><th scope="col">CGPA</th><th scope="col">Allocation</th><th scope="col">Reason</th></tr></thead><tbody>{% for r in state.results %}<tr><th scope="row">{{ r.name }}<small>{{ r.usn or r.sr }}</small></th><td>{{ r.cgpa }}</td><td>{{ r.course_name or 'Not allocated' }}{% if r.preference_rank %}<small>Preference {{ r.preference_rank }}</small>{% endif %}</td><td>{{ r.explanation }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p>{{ 'No allocation records in this cycle.' if final else 'Results have not been published.' }}</p>{% endif %}{% endif %}</section>
-<section class="panel" id="records"><p class="eyebrow">03 / Management</p><h2>Master records</h2><p>Changes apply to future cycles. Published cycles retain their original roster and course data.</p>
-<div class="record-grid"><div><h3>Students <span class="badge">{{ students|length }}</span></h3><p>Provide at least one identifier: USN or SR number.</p><details><summary>Add a student</summary>{{ record_form('student', {}) }}</details>{% for s in students %}<details><summary>{{ s.name }} · {{ s.usn or s.sr }}</summary>{{ record_form('student', s) }}</details>{% else %}<p>No students registered.</p>{% endfor %}</div>
-<div><h3>Courses <span class="badge">{{ courses|length }}</span></h3><p>Set seat capacities before opening the next cycle.</p><details><summary>Add a course</summary>{{ record_form('course', {}) }}</details>{% for c in courses %}<details><summary>{{ c.course_code }} · {{ c.course_name }} ({{ c.capacity }} seats)</summary>{{ record_form('course', c) }}</details>{% else %}<p>No course records.</p>{% endfor %}</div></div></section>{% endblock %}
+  <form method="post" action="/teacher/{{ kind }}" class="fields">
+    {{ csrf() }}
+    {% if row %}
+      <input type="hidden" name="{{ kind }}_id" value="{{ row[kind ~ '_id'] }}">
+    {% endif %}
+    {% if kind == 'student' %}
+      <label>Name<input name="name" required maxlength="100" value="{{ row.get('name') or '' }}"></label>
+      <label>USN<input name="usn" maxlength="32" value="{{ row.get('usn') or '' }}"></label>
+      <label>SR number<input name="sr" maxlength="32" value="{{ row.get('sr') or '' }}"></label>
+      <label>CGPA<input type="number" required name="cgpa" min="0" max="10" step="0.01" value="{{ row.get('cgpa','') }}"></label>
+      <label>Department<input required name="department" maxlength="50" value="{{ row.get('department') or '' }}"></label>
+      <label>Semester<input required name="semester" maxlength="10" value="{{ row.get('semester') or '' }}"></label>
+    {% else %}
+      <label>Course code<input required name="course_code" maxlength="20" value="{{ row.get('course_code') or '' }}"></label>
+      <label>Course name<input required name="course_name" maxlength="100" value="{{ row.get('course_name') or '' }}"></label>
+      <label>Seat capacity<input type="number" required min="1" name="capacity" value="{{ row.get('capacity','') }}"></label>
+      <label class="wide">Description<textarea required name="description" maxlength="2000" rows="2">{{ row.get('description') or '' }}</textarea></label>
+    {% endif %}
+    <div class="wide"><button>{{ 'Save changes' if row else 'Add ' ~ kind }}</button></div>
+  </form>
+{% endmacro %}
+
+{% block content %}
+  {% set cycle = state.cycle %}
+  {% set stats = state.stats %}
+  {% set final = cycle and cycle.status == 'finalized' %}
+
+  <div class="hero">
+    <div>
+      <p class="eyebrow">Teacher workspace</p>
+      <h1>Allocation desk</h1>
+      <p>Manage the elective window, review demand and publish results.</p>
+    </div>
+    {{ cycle_picker(state) }}
+  </div>
+
+  <section class="panel" id="cycle">
+    <p class="eyebrow">01 / Cycle control</p>
+    <h2>Preference window</h2>
+    {% if cycle %}
+      <p>Cycle {{ cycle.cycle_id }} <span class="badge">{{ 'Finalized' if final else ('Awaiting allocation' if cycle.expired else 'Accepting preferences') }}</span></p>
+      <p>Submission deadline: <strong>{{ cycle.deadline }} UTC</strong>{% if final and cycle.finalized_at %} · Published {{ cycle.finalized_at }} UTC{% endif %}</p>
+      {% if not final %}
+        <div class="cards">
+          <article>
+            <h3>Extend submission window</h3>
+            <form action="/teacher/extend" method="post" class="stack">
+              {{ csrf() }}
+              <input type="hidden" name="cycle_id" value="{{ cycle.cycle_id }}">
+              <label>New deadline (UTC)<input type="datetime-local" required name="deadline"></label>
+              <button class="secondary">Extend deadline</button>
+            </form>
+          </article>
+          <article>
+            <h3>Publish final allocation</h3>
+            {% if cycle.expired and stats.missing_count %}
+              <p>{{ stats.missing_count }} student(s) still need to rank their courses. Extend the deadline to collect missing submissions before finalizing.</p>
+            {% elif cycle.expired %}
+              <p>Allocation uses the cycle roster, capacities and submitted rankings. This publishes the final results.</p>
+              <form action="/teacher/finalize" method="post">
+                {{ csrf() }}
+                <input type="hidden" name="cycle_id" value="{{ cycle.cycle_id }}">
+                <label class="check"><input required type="checkbox" name="confirmation" value="yes"> I confirm final allocation for cycle {{ cycle.cycle_id }}.</label>
+                <button>Finalize allocation</button>
+              </form>
+            {% else %}
+              <p>Final allocation becomes available after the submission deadline.</p>
+            {% endif %}
+          </article>
+        </div>
+      {% endif %}
+    {% else %}
+      <p>No cycle published yet. Check the roster and course capacities before opening the first window.</p>
+    {% endif %}
+    {% if not (state.cycles|selectattr('status','equalto','open')|list) %}
+      <article>
+        <h3>Open a new cycle</h3>
+        <p>Publish the current roster and course offerings for a new preference window.</p>
+        <form action="/teacher/open" method="post" class="picker">
+          {{ csrf() }}
+          <label>Submission deadline (UTC)<input type="datetime-local" required name="deadline"></label>
+          <button>Open cycle</button>
+        </form>
+      </article>
+    {% endif %}
+  </section>
+
+  <section class="panel" id="reports">
+    <p class="eyebrow">02 / Cycle reports</p>
+    <h2>{{ 'Final allocation report' if final else 'Live demand report' }}</h2>
+    {% if not cycle %}
+      <p>Reports will appear once a cycle is open.</p>
+    {% else %}
+      <dl class="facts metrics">
+        {% for k, label in [('roster_count','Students'),('submitted_count','Submitted'),('missing_count','Not submitted'),('total_capacity','Seats')] %}
+          <div><dt>{{ label }}</dt><dd>{{ stats[k] }}</dd></div>
+        {% endfor %}
+      </dl>
+      {% if not final %}
+        <p>Report as of <strong>{{ state.as_of }} UTC</strong>.</p>
+        <h3>Outstanding submissions</h3>
+        {% if state.outstanding %}
+          <p>{% if cycle.expired %}The deadline has passed. Contact the students below and extend the deadline so they can submit.{% else %}These students have not yet submitted. Use their roster identifiers to follow up before the deadline.{% endif %}</p>
+          <div class="scroll">
+            <table>
+              <caption>Students to contact · Cycle {{ cycle.cycle_id }}</caption>
+              <thead>
+                <tr><th scope="col">Name</th><th scope="col">USN</th><th scope="col">SR number</th><th scope="col">Department</th><th scope="col">Semester</th></tr>
+              </thead>
+              <tbody>
+                {% for s in state.outstanding %}
+                  <tr><th scope="row">{{ s.name }}</th><td>{{ s.usn or '—' }}</td><td>{{ s.sr or '—' }}</td><td>{{ s.department }}</td><td>{{ s.semester }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p>No outstanding submissions.</p>
+        {% endif %}
+      {% endif %}
+      <p>Students are processed by descending cycle CGPA. For equal CGPAs, the lower lottery number goes first. The draw is fixed when the cycle opens; submitting earlier does not break a tie.</p>
+      {% if final %}
+        <p>Final cut-off is the lowest CGPA allocated to each course in this cycle. Select an earlier cycle above to compare historical outcomes.</p>
+      {% else %}
+        <p class="notice"><strong>Estimated, not final.</strong> Estimates reflect current submissions and may change. They are never eligibility thresholds. Select a finalized cycle above for historical cut-offs.</p>
+      {% endif %}
+      <div class="scroll">
+        <table>
+          <caption>Course demand and {{ 'final' if final else 'estimated' }} cut-offs · Cycle {{ cycle.cycle_id }}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Course</th><th scope="col">Capacity</th><th scope="col">First choices</th><th scope="col">Demand by preference rank</th>
+              {% if final %}<th scope="col">Allocated</th>{% endif %}
+              <th scope="col">{{ 'Final' if final else 'Estimated' }} cut-off</th>
+              {% if not final %}<th scope="col">Previous final cut-off</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for c in state.courses %}
+              <tr>
+                <th scope="row">{{ c.course_code }}<small>{{ c.course_name }}</small></th>
+                <td>{{ c.capacity }}</td>
+                <td>{{ c.first_choices }}</td>
+                <td>
+                  {% for rank, n in c.demand_by_rank|dictsort %}
+                    <div class="rank-bar"><span>#{{ rank }}</span><meter min="0" max="{{ [stats.submitted_count,1]|max }}" value="{{ n }}" aria-label="Rank {{ rank }} demand"></meter><span>{{ n }}</span></div>
+                  {% else %}
+                    No submissions
+                  {% endfor %}
+                </td>
+                {% if final %}<td>{{ c.allocated }}</td>{% endif %}
+                {% set cutoff = c.final_cutoff if final else c.estimated_cutoff %}
+                <td>{{ cutoff if cutoff is not none else '—' }}</td>
+                {% if not final %}
+                  <td>
+                    {% if c.previous %}
+                      {{ c.previous.final_cutoff if c.previous.final_cutoff is not none else 'No cut-off' }}
+                      <small><a href="/?cycle_id={{ c.previous.cycle_id }}">Cycle {{ c.previous.cycle_id }} report</a></small>
+                    {% else %}
+                      No previous cycle
+                    {% endif %}
+                  </td>
+                {% endif %}
+              </tr>
+            {% else %}
+              <tr><td colspan="6">No courses in this cycle.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <small>— means no cut-off is available.</small>
+      <h3>Allocation results</h3>
+      {% if state.results and final %}
+        <div class="scroll">
+          <table>
+            <caption>Published student outcomes · Cycle {{ cycle.cycle_id }}</caption>
+            <thead><tr><th scope="col">Student</th><th scope="col">CGPA</th><th scope="col">Allocation</th><th scope="col">Reason</th></tr></thead>
+            <tbody>
+              {% for r in state.results %}
+                <tr><th scope="row">{{ r.name }}<small>{{ r.usn or r.sr }}</small></th><td>{{ r.cgpa }}</td><td>{{ r.course_name or 'Not allocated' }}{% if r.preference_rank %}<small>Preference {{ r.preference_rank }}</small>{% endif %}</td><td>{{ r.explanation }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p>{{ 'No allocation records in this cycle.' if final else 'Results have not been published.' }}</p>
+      {% endif %}
+    {% endif %}
+  </section>
+
+  <section class="panel" id="records">
+    <p class="eyebrow">03 / Management</p>
+    <h2>Master records</h2>
+    <p>Changes apply to future cycles. Published cycles retain their original roster and course data.</p>
+    <div class="record-grid">
+      <div>
+        <h3>Students <span class="badge">{{ students|length }}</span></h3>
+        <p>Provide at least one identifier: USN or SR number.</p>
+        <details><summary>Add a student</summary>{{ record_form('student', {}) }}</details>
+        {% for s in students %}
+          <details><summary>{{ s.name }} · {{ s.usn or s.sr }}</summary>{{ record_form('student', s) }}</details>
+        {% else %}
+          <p>No students registered.</p>
+        {% endfor %}
+      </div>
+      <div>
+        <h3>Courses <span class="badge">{{ courses|length }}</span></h3>
+        <p>Set seat capacities before opening the next cycle.</p>
+        <details><summary>Add a course</summary>{{ record_form('course', {}) }}</details>
+        {% for c in courses %}
+          <details><summary>{{ c.course_code }} · {{ c.course_name }} ({{ c.capacity }} seats)</summary>{{ record_form('course', c) }}</details>
+        {% else %}
+          <p>No course records.</p>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+{% endblock %}
