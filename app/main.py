@@ -10,9 +10,10 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Form, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from app import allocator, auth, db
+from app import allocator, auth, datasets, db
 
 load_dotenv()
 IST = ZoneInfo("Asia/Kolkata")
@@ -66,6 +67,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Course Recommendation & Allocation System", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
 
 # ---------------- AUTH & REGISTRATION ----------------
@@ -537,6 +539,166 @@ async def teacher_verify_student(
     async with db.transaction() as cur:
         await cur.execute("UPDATE students SET cgpa_verified = TRUE WHERE student_id = %s", (student_id,))
     return _redirect_with_msg("/teacher", msg="Student CGPA verified.")
+
+
+@app.post("/teacher/students/{student_id}/cgpa")
+async def teacher_quick_tune_cgpa(
+    student_id: int,
+    user: dict = Depends(auth.require_role("teacher", "god")),
+    csrf: str = Form(...),
+    delta: Decimal = Form(...),
+):
+    """Inline CGPA quick-tuning (+/- 0.1) for live viva demos."""
+    auth.verify_csrf(user, csrf)
+    if delta not in {Decimal("0.1"), Decimal("-0.1")}:
+        return _redirect_with_msg("/teacher", err="Invalid CGPA adjustment.")
+    async with db.transaction() as cur:
+        await cur.execute(
+            "UPDATE students SET cgpa = LEAST(10.00, GREATEST(0.00, cgpa + %s)) WHERE student_id = %s",
+            (delta, student_id),
+        )
+    return _redirect_with_msg("/teacher", msg="Student CGPA updated.")
+
+
+@app.post("/teacher/students/{student_id}/delete")
+async def teacher_delete_student(
+    student_id: int,
+    user: dict = Depends(auth.require_role("teacher", "god")),
+    csrf: str = Form(...),
+):
+    """Delete a student to demonstrate ON DELETE CASCADE referential integrity."""
+    auth.verify_csrf(user, csrf)
+    async with db.transaction() as cur:
+        await cur.execute("DELETE FROM students WHERE student_id = %s", (student_id,))
+    return _redirect_with_msg("/teacher", msg="Student deleted (cascaded to linked account and tag preferences).")
+
+
+@app.get("/teacher/courses/{course_id}/roster", response_class=HTMLResponse)
+async def teacher_course_roster(
+    course_id: int,
+    user: dict = Depends(auth.require_role("teacher", "god")),
+):
+    """HTMX partial showing course description, tags, and allotted students in latest cycle."""
+    async with db.transaction() as cur:
+        await cur.execute(
+            """
+            SELECT c.*, COALESCE(pce.min_cgpa_required, 0.00) AS min_cgpa_required,
+                   GROUP_CONCAT(t.tag_name ORDER BY t.tag_name SEPARATOR ', ') AS tag_names
+            FROM courses c
+            LEFT JOIN portal_course_eligibility pce ON pce.course_id = c.course_id
+            LEFT JOIN portal_course_tag_map ctm ON ctm.course_id = c.course_id
+            LEFT JOIN portal_tags t ON t.tag_id = ctm.tag_id
+            WHERE c.course_id = %s
+            GROUP BY c.course_id, c.course_code, c.course_name, c.description, c.capacity, pce.min_cgpa_required
+            """,
+            (course_id,),
+        )
+        course = await cur.fetchone()
+        if not course:
+            return HTMLResponse("<p><em>Course not found.</em></p>")
+
+        await cur.execute("SELECT cycle_id, status FROM cycles ORDER BY cycle_id DESC LIMIT 1")
+        latest_cycle = await cur.fetchone()
+        enrolled = []
+        if latest_cycle:
+            await cur.execute(
+                """
+                SELECT s.usn, s.sr, s.name, s.cgpa, r.preference_rank
+                FROM cycle_results r
+                JOIN cycle_students s ON s.cycle_id = r.cycle_id AND s.student_id = r.student_id
+                WHERE r.cycle_id = %s AND r.course_id = %s AND r.status = 'ALLOTTED'
+                ORDER BY s.cgpa DESC, s.tie_draw ASC
+                """,
+                (latest_cycle["cycle_id"], course_id),
+            )
+            enrolled = await cur.fetchall()
+
+    tags_html = course["tag_names"] or "None"
+    if enrolled:
+        rows = "".join(
+            f"<tr><td class='mono'>{e['usn'] or e['sr']}</td><td>{e['name']}</td>"
+            f"<td>{e['cgpa']}</td><td>#{e['preference_rank']}</td></tr>"
+            for e in enrolled
+        )
+        roster_html = (
+            f"<table><thead><tr><th>USN</th><th>Name</th><th>CGPA</th><th>Pref</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table>"
+        )
+    else:
+        roster_html = "<p><small><em>No allotted students in the latest cycle yet.</em></small></p>"
+
+    return HTMLResponse(
+        f"<p><strong>Description:</strong> {course['description']}<br/>"
+        f"<strong>Matched Tags:</strong> {tags_html}</p>{roster_html}"
+    )
+
+
+@app.post("/teacher/demo/dataset")
+async def teacher_switch_dataset(
+    user: dict = Depends(auth.require_role("teacher", "god")),
+    csrf: str = Form(...),
+    dataset: str = Form(...),
+):
+    """One-click dataset switcher for 10, 100, or 8 benchmark students."""
+    auth.verify_csrf(user, csrf)
+    try:
+        async with db.transaction() as cur:
+            message = await datasets.switch_dataset(cur, dataset)
+        await auth.seed_default_student_accounts()
+    except ValueError as exc:
+        return _redirect_with_msg("/teacher", err=str(exc))
+    return _redirect_with_msg("/teacher", msg=message)
+
+
+@app.post("/teacher/demo/test-trigger", response_class=HTMLResponse)
+async def teacher_test_trigger(
+    user: dict = Depends(auth.require_role("teacher", "god")),
+    csrf: str = Form(...),
+):
+    """Intentionally fire trg_cycle_result_capacity inside a rolled-back transaction."""
+    auth.verify_csrf(user, csrf)
+    try:
+        async with db.transaction() as cur:
+            await cur.execute(
+                "INSERT INTO cycles (opened_at, deadline, status) "
+                "VALUES (UTC_TIMESTAMP(6) - INTERVAL 2 HOUR, UTC_TIMESTAMP(6) - INTERVAL 1 HOUR, 'finalized')"
+            )
+            cid = cur.lastrowid
+            await cur.executemany(
+                "INSERT INTO cycle_students (cycle_id, student_id, name, usn, cgpa, department, semester, tie_draw) "
+                "VALUES (%s, %s, %s, %s, %s, 'CSE', 'V', %s)",
+                [(cid, 90001, "Trigger Test A", "TRIG-001", "9.50", 1),
+                 (cid, 90002, "Trigger Test B", "TRIG-002", "9.00", 2)],
+            )
+            await cur.execute(
+                "INSERT INTO cycle_courses (cycle_id, course_id, course_code, course_name, description, capacity) "
+                "VALUES (%s, 90001, 'TRIG101', 'Capacity Guard Test', 'Test', 1)",
+                (cid,),
+            )
+            await cur.execute(
+                "INSERT INTO cycle_results (cycle_id, student_id, course_id, preference_rank, status, explanation) "
+                "VALUES (%s, 90001, 90001, 1, 'ALLOTTED', 'First seat succeeds')",
+                (cid,),
+            )
+            try:
+                await cur.execute(
+                    "INSERT INTO cycle_results (cycle_id, student_id, course_id, preference_rank, status, explanation) "
+                    "VALUES (%s, 90002, 90001, 1, 'ALLOTTED', 'Second seat exceeds capacity=1')",
+                    (cid,),
+                )
+            except Exception as exc:
+                # Roll back the temporary test rows and surface the exact MySQL SQLSTATE error
+                await cur.connection.rollback()
+                return HTMLResponse(
+                    f"<div class='flash-err'><strong>Trigger Fired!</strong> "
+                    f"<code>{exc}</code><br/>"
+                    "<small><code>trg_cycle_result_capacity</code> blocked the 2nd ALLOTTED insert into a capacity=1 course; "
+                    "temporary test rows were rolled back.</small></div>"
+                )
+            await cur.connection.rollback()
+    except Exception as exc:
+        return HTMLResponse(f"<div class='flash-err'>Trigger test error: <code>{exc}</code></div>")
+    return HTMLResponse("<div class='flash-ok'>Trigger did not fire (unexpected).</div>")
 
 
 @app.post("/teacher/courses")

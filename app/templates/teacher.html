@@ -169,7 +169,7 @@
   {% if courses %}
   <table>
     <thead>
-      <tr><th>Code</th><th>Course Name</th><th>Capacity</th><th>Min CGPA</th><th>Tags</th><th>Edit</th></tr>
+      <tr><th>Code</th><th>Course Name</th><th>Capacity</th><th>Min CGPA</th><th>Tags</th><th>Roster</th><th>Edit</th></tr>
     </thead>
     <tbody>
       {% for c in courses %}
@@ -179,6 +179,15 @@
         <td>{{ c.capacity }}</td>
         <td>{{ c.min_cgpa_required }}</td>
         <td><small>{{ c.tag_names or '—' }}</small></td>
+        <td>
+          <details style="margin:0"
+                   hx-get="/teacher/courses/{{ c.course_id }}/roster"
+                   hx-trigger="toggle once"
+                   hx-target="#roster-{{ c.course_id }}">
+            <summary>Roster</summary>
+            <div id="roster-{{ c.course_id }}" style="margin-top:.5rem"><small>Loading...</small></div>
+          </details>
+        </td>
         <td>
           <details style="margin:0">
             <summary>Edit</summary>
@@ -252,7 +261,21 @@
       <tr>
         <td class="mono">{{ s.usn or s.sr }}</td>
         <td>{{ s.name }}</td>
-        <td>{{ s.cgpa }}</td>
+        <td>
+          <div style="display:flex; gap:.25rem; align-items:center">
+            <span class="mono">{{ s.cgpa }}</span>
+            <form method="post" action="/teacher/students/{{ s.student_id }}/cgpa" style="margin:0">
+              <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+              <input type="hidden" name="delta" value="-0.1" />
+              <button type="submit" class="outline secondary" style="padding:.1rem .35rem; margin:0; font-size:.75rem">-0.1</button>
+            </form>
+            <form method="post" action="/teacher/students/{{ s.student_id }}/cgpa" style="margin:0">
+              <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+              <input type="hidden" name="delta" value="0.1" />
+              <button type="submit" class="outline secondary" style="padding:.1rem .35rem; margin:0; font-size:.75rem">+0.1</button>
+            </form>
+          </div>
+        </td>
         <td>{{ s.department }} / {{ s.semester }}</td>
         <td>
           <form method="post" action="/teacher/students/{{ s.student_id }}/account" style="display:flex; gap:.3rem; align-items:center; margin:0">
@@ -301,11 +324,60 @@
                 <button type="submit" style="padding:.3rem .7rem; margin-top:.2rem">Save</button>
               </form>
             </details>
+            <form method="post" action="/teacher/students/{{ s.student_id }}/delete"
+                  onsubmit="return confirm('Delete {{ s.name }}? This cascades to linked account and tag preferences.');"
+                  style="margin:0">
+              <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+              <button type="submit" class="outline" style="padding:.2rem .45rem; margin:0; font-size:.78rem; color:#c62828; border-color:#c62828">Del</button>
+            </form>
           </div>
         </td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
+</article>
+
+<article>
+  <header><strong>DBMS Lab &amp; Viva Demo Controls</strong></header>
+  <div class="grid">
+    <div>
+      <p><strong>One-Click Dataset Switcher</strong><br/><small>Resets cohorts &amp; cycles (preserves teacher/god accounts).</small></p>
+      <div style="display:flex; gap:.5rem; flex-wrap:wrap">
+        <form method="post" action="/teacher/demo/dataset" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+          <input type="hidden" name="dataset" value="10_students" />
+          <button type="submit" class="outline" style="margin:0; padding:.35rem .7rem">10 Demo Students</button>
+        </form>
+        <form method="post" action="/teacher/demo/dataset" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+          <input type="hidden" name="dataset" value="100_students" />
+          <button type="submit" class="outline" style="margin:0; padding:.35rem .7rem">100+ Institutional</button>
+        </form>
+        <form method="post" action="/teacher/demo/dataset" style="margin:0">
+          <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+          <input type="hidden" name="dataset" value="8_students" />
+          <button type="submit" class="outline" style="margin:0; padding:.35rem .7rem">8 Benchmark</button>
+        </form>
+      </div>
+    </div>
+
+    <div>
+      <p><strong>Live Trigger Playground</strong><br/><small>Attempts an over-allocation insert to fire <code>trg_cycle_result_capacity</code> (rolled back cleanly).</small></p>
+      <form hx-post="/teacher/demo/test-trigger" hx-target="#trigger-result" style="margin:0">
+        <input type="hidden" name="csrf" value="{{ user.csrf_token }}" />
+        <button type="submit" class="secondary" style="margin:0; padding:.35rem .8rem">Test Capacity Trigger</button>
+      </form>
+      <div id="trigger-result" style="margin-top:.6rem"></div>
+    </div>
+  </div>
+
+  <hr />
+  <details>
+    <summary><strong>ER Diagram Viewer</strong></summary>
+    <div style="margin-top:1rem; text-align:center">
+      <img src="/static/er_diagram.png" alt="Entity-Relationship Diagram" style="max-width:100%; height:auto; border:1px solid var(--pico-muted-border-color); border-radius:4px" />
+    </div>
+  </details>
 </article>
 {% endblock %}

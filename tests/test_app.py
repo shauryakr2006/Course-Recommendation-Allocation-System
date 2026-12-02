@@ -31,10 +31,16 @@ class TestAuthAndRoutes(unittest.TestCase):
 
     def test_protected_routes_redirect_when_unauthenticated(self):
         client = TestClient(app)
-        for path in ("/", "/student", "/teacher", "/god", "/api/me", "/api/teacher/dashboard"):
+        for path in ("/", "/student", "/teacher", "/god", "/api/me", "/api/teacher/dashboard", "/teacher/courses/1/roster"):
             resp = client.get(path, follow_redirects=False)
             self.assertEqual(resp.status_code, 303)
             self.assertEqual(resp.headers["location"], "/login")
+
+    def test_er_diagram_static_asset(self):
+        client = TestClient(app)
+        resp = client.get("/static/er_diagram.png")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.headers["content-type"], "image/png")
 
 
 if __name__ == "__main__":
