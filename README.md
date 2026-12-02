@@ -34,8 +34,8 @@ Edit [`.env`](./.env) in the project root first (no manual `export` commands req
 ```ini
 MYSQL_HOST=127.0.0.1
 MYSQL_PORT=3306
-MYSQL_USER=portal
-MYSQL_PASSWORD=yummy
+MYSQL_USER=root
+MYSQL_PASSWORD=<insert password here>
 MYSQL_DB=elective_portal
 
 GOD_USERNAME=god
