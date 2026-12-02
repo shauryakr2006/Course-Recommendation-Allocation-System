@@ -42,6 +42,30 @@ async def seed_god_account():
             )
 
 
+async def seed_default_student_accounts():
+    """Provision a default login for any student without an account if DEFAULT_STUDENT_PASSWORD is set."""
+    default_password = os.getenv("DEFAULT_STUDENT_PASSWORD", "").strip()
+    if not default_password:
+        return
+    async with db.transaction() as cur:
+        await cur.execute(
+            """
+            SELECT s.student_id
+            FROM students s
+            LEFT JOIN accounts a ON a.student_id = s.student_id AND a.role = 'student'
+            WHERE a.account_id IS NULL
+            """
+        )
+        missing = await cur.fetchall()
+        if not missing:
+            return
+        pw_hash = hash_password(default_password)
+        await cur.executemany(
+            "INSERT IGNORE INTO accounts (role, student_id, password_hash) VALUES ('student', %s, %s)",
+            [(row["student_id"], pw_hash) for row in missing],
+        )
+
+
 async def get_current_user(request: Request) -> dict | None:
     """Load the active authenticated user from the session cookie."""
     token = request.cookies.get(COOKIE_NAME)

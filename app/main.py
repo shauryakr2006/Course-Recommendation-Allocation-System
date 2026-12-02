@@ -60,6 +60,7 @@ def _redirect_with_msg(path: str, *, msg: str | None = None, err: str | None = N
 async def lifespan(_app: FastAPI):
     await db.init_pool()
     await auth.seed_god_account()
+    await auth.seed_default_student_accounts()
     yield
     await db.close_pool()
 
