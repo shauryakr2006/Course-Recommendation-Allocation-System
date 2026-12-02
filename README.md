@@ -12,7 +12,7 @@
 The **Student Academic Performance & Course Recommendation System** manages course recommendations and deterministic seat allocations for undergraduate elective courses. It decouples interest-based recommendation from seat allocation into two distinct phases:
 
 1. **Phase 1: Tag-Based Shortlisting (Upstream View)**  
-   Students express interest by ranking interest tags (*Programming*, *Scoring*, *Project-Based*, *Theory-Heavy*). The system intersects student tag preferences with course tag classifications and verifies that the student meets the minimum CGPA threshold (`cgpa >= min_cgpa_required`). The view `v_student_shortlist` presents each student with deduplicated, eligible courses ordered by their tag preference rank.
+   Students express interest by ranking interest tags (*Programming*, *Scoring*, *Project-Based*, *Theory-Heavy*). The system intersects student tag preferences with course tag classifications. The view `v_student_shortlist` presents each student with deduplicated courses ordered by their tag preference rank.
 
 2. **Phase 2: Priority-Based Seat Allocation (Stored Procedures & Triggers)**  
    Students review their shortlist and submit ranked course choices (`student_course_preferences`). When demand exceeds course capacity (`max_allocations`), the database executes an automated allocation engine (`run_full_allocation_cycle()` and `allocate_courses()`) that prioritizes students based on academic merit, preference order, timestamp, and unique identifier.
@@ -25,16 +25,15 @@ The seat allocation procedure follows strict, transparent, and deterministic rul
 
 ### A. Cycle Idempotency
 Whenever `CALL run_full_allocation_cycle();` is invoked:
-- All previous records in `allocations` are deleted.
+- All previous records in `course_cutoffs` and `allocations` are deleted.
 - All course `current_allocations` counters are reset to `0`.
-- The procedure iterates sequentially through all courses in ascending order of `course_id`.
+- Students are processed in descending CGPA order across their ranked preferences, followed by `allocate_unallotted_fallback()`, and finally `course_cutoffs` is populated.
 
 ### B. Eligibility & Single Allotment Policy
-- A student is eligible for seat allocation in a course only if:
+- A student is eligible for seat allocation in a course if:
   1. The student explicitly submitted a course preference for that course.
-  2. The student's CGPA meets or exceeds the course's `min_cgpa_required`.
-  3. The student does **not** already hold an `ALLOTTED` seat in any other course during the current allocation cycle.
-- Students who submitted a preference for a course but fail the CGPA cutoff are immediately recorded with status **`REJECTED`**.
+  2. The student does **not** already hold an `ALLOTTED` seat in any other course during the current allocation cycle.
+- Students whose preferences are all full (and no fallback seats remain) are recorded as **`WAITLISTED`** on their ranked preferences and labeled **`UNALLOTTED`** overall (never `REJECTED`).
 
 ### C. Multi-Tier Ranking & Deterministic Tie-Breaking
 When multiple eligible students compete for available seats in a course, they are ordered using `ROW_NUMBER()` according to four hierarchical criteria:
@@ -109,10 +108,10 @@ An interactive web application is included in the `web/` folder. It connects dir
   - **Inline CGPA Quick-Tuning (`+/- 0.1`):** Dynamically adjust any student's CGPA in single clicks to watch seat reallocations trigger in real-time.
   - **Edit & Cascade Delete:** Modify student choices or delete a student to prove database referential integrity (`ON DELETE CASCADE`).
   - **Pre-Configured Viva Scenarios:**
-    - *Scenario 1 (Merit Elevation):* Boost Kabir Rao from 6.80 to 8.20 to qualify for Competitive Programming.
-    - *Scenario 2 (Cutoff Boundary):* Drop Anika Joshi from 6.50 to 6.49 to trigger prerequisite cutoff rejection.
+    - *Scenario 1 (Merit Elevation):* Boost Kabir Rao from 6.80 to 8.20 to observe merit-based reallocation.
+    - *Scenario 2 (Merit Reallocation):* Drop Anika Joshi from 6.50 to 6.00 to observe cutoff updates.
     - *Scenario 3 (Capacity Squeeze):* Enroll a high-merit student (Priya Sharma, CGPA 9.60) into Cloud Computing to demonstrate waitlisting existing applicants.
-- **Interactive Dashboard:** Live seat capacity progress bars, KPI metric cards, and allocations table with real-time search, course filters, status filtering (`ALLOTTED`, `WAITLISTED`, `REJECTED`), and pagination.
+- **Interactive Dashboard:** Live seat capacity progress bars, KPI metric cards, and allocations table with real-time search, course filters, status filtering (`ALLOTTED`, `WAITLISTED`), and pagination.
 - **Elective Course Catalog (14 Courses):** Comprehensive course directory covering AI/ML, Cloud & Distributed Systems, Cybersecurity, Web Engineering, Big Data, and Quantum Computing, with tag specialization filters and enrolled student rosters.
 - **Student Directory & Shortlist Inspector (100 Students):** Searchable student roster with department and status filters. Select any student to inspect their declared tag interests, the dynamic output of `v_student_shortlist`, and their course choice rankings with allocation results.
 - **Allocation Engine Walkthrough:** Clear visual explanation of the multi-tier ranking hierarchy (`cgpa DESC`, `preference_rank ASC`, `submitted_at ASC`, `student_id ASC`).

@@ -17,18 +17,36 @@ JOIN courses c ON a.course_id = c.course_id
 JOIN students s ON a.student_id = s.student_id
 ORDER BY c.course_code ASC, a.status ASC, s.cgpa DESC;
 
--- 3. Course seat usage query
+-- 3. Course cutoffs and seat usage report
 SELECT 
-    course_id,
-    course_code,
-    course_name,
-    current_allocations,
-    max_allocations,
-    (max_allocations - current_allocations) AS seats_remaining
-FROM courses
-ORDER BY course_id ASC;
+    cc.course_code,
+    c.course_name,
+    cc.seats,
+    cc.allotted_count,
+    (cc.seats - cc.allotted_count) AS seats_remaining,
+    cc.cutoff_cgpa,
+    cc.cutoff_status
+FROM course_cutoffs cc
+JOIN courses c ON cc.course_id = c.course_id
+ORDER BY cc.course_id ASC;
 
--- 4. View shortlisted courses for student 1 (Aarav Shah)
+-- 4. Student-level allocation outcome (clearly labeling UNALLOTTED students)
+SELECT
+    s.student_id,
+    s.name AS student_name,
+    s.cgpa,
+    COALESCE(MAX(CASE WHEN a.status = 'ALLOTTED' THEN c.course_code END), 'NONE') AS allotted_course,
+    CASE
+        WHEN MAX(CASE WHEN a.status = 'ALLOTTED' THEN 1 ELSE 0 END) = 1 THEN 'ALLOTTED'
+        ELSE 'UNALLOTTED'
+    END AS final_outcome
+FROM students s
+LEFT JOIN allocations a ON s.student_id = a.student_id
+LEFT JOIN courses c ON a.course_id = c.course_id
+GROUP BY s.student_id, s.name, s.cgpa
+ORDER BY s.cgpa DESC, s.student_id ASC;
+
+-- 5. View shortlisted courses for student 1 (Aarav Shah)
 SELECT 
     student_id,
     student_name,

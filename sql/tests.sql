@@ -26,7 +26,8 @@ BEGIN
 END //
 DELIMITER ;
 
--- Ensure clean initial state (allocations cleared) as per setup prerequisite
+-- Ensure clean initial state (allocations and cutoffs cleared) as per setup prerequisite
+DELETE FROM course_cutoffs;
 DELETE FROM allocations;
 UPDATE courses SET current_allocations = 0;
 
@@ -62,15 +63,15 @@ CALL assert_sql_error(
 CALL assert_sql_error(
     'B.2', 
     'Reject course credits = 0', 
-    'INSERT INTO courses (course_code, course_name, credits, min_cgpa_required, max_allocations, department) VALUES (''24CS000'', ''Zero Credit Course'', 0, 7.00, 10, ''CSE'')'
+    'INSERT INTO courses (course_code, course_name, credits, max_allocations, department) VALUES (''24CS000'', ''Zero Credit Course'', 0, 10, ''CSE'')'
 );
 
 -- B3: max_allocations = 0 check violation
--- Expected: CHECK constraint courses_chk_3 failure (max_allocations > 0)
+-- Expected: CHECK constraint courses_chk_2 failure (max_allocations > 0)
 CALL assert_sql_error(
     'B.3', 
     'Reject max_allocations = 0', 
-    'INSERT INTO courses (course_code, course_name, credits, min_cgpa_required, max_allocations, department) VALUES (''24CS001'', ''Zero Capacity Course'', 3, 7.00, 0, ''CSE'')'
+    'INSERT INTO courses (course_code, course_name, credits, max_allocations, department) VALUES (''24CS001'', ''Zero Capacity Course'', 3, 0, ''CSE'')'
 );
 
 -- B4: preference_rank = 0 check violation
@@ -129,32 +130,24 @@ FROM students
 WHERE student_id = 100;
 ROLLBACK;
 
--- C2: Anika Joshi (id=8, CGPA=6.50) is in shortlist for Course 2 (min=6.50)
--- Expected: Exactly 1 row returned
+-- C2: Anika Joshi (id=8, CGPA=6.50) sees all tag-matched courses regardless of CGPA
+-- Expected: 3 tag-matched courses (24CS540, 24CS551, 24CS570)
 SELECT student_id, student_name, course_id, course_code, tag_preference_rank, 'IN_SHORTLIST' AS expected_presence
 FROM v_student_shortlist 
-WHERE student_id = 8 AND course_id = 2;
-
--- C3: Lower Anika CGPA to 6.49; confirm Course 2 disappears from her shortlist
--- Expected: 0 rows returned
-START TRANSACTION;
-UPDATE students SET cgpa = 6.49 WHERE student_id = 8;
-SELECT COUNT(*) AS anika_shortlist_count_at_6_49 -- Expected: 0
-FROM v_student_shortlist 
-WHERE student_id = 8 AND course_id = 2;
-ROLLBACK;
-
+WHERE student_id = 8
+ORDER BY tag_preference_rank ASC, course_id ASC;
 
 -- ============================================================================
 -- TEST D: View Shortlist Correctness & Distinctness
 -- ============================================================================
-SELECT 'TEST D: View Shortlist Filtering & Deduplication' AS test_suite;
+SELECT 'TEST D: View Shortlist Tag Matching & Deduplication' AS test_suite;
 
--- D1: Kabir Rao (id=3, CGPA=6.80) should ONLY see course 2 (min 6.50)
--- Expected: Exactly 1 row (course_id = 2, 24CS551 Image Processing)
+-- D1: Kabir Rao (id=3, CGPA=6.80) sees all tag-matched courses (no min_cgpa gate)
+-- Expected: 3 rows (courses 2, 3, 4)
 SELECT student_id, student_name, course_id, course_code, course_name, tag_preference_rank
 FROM v_student_shortlist 
-WHERE student_id = 3;
+WHERE student_id = 3
+ORDER BY tag_preference_rank ASC, course_id ASC;
 
 -- D2: Ensure no duplicate (student_id, course_id) rows exist across the entire view
 -- Expected: Empty set (0 duplicates)
@@ -172,7 +165,7 @@ SELECT 'TEST E: Trigger Invariants' AS test_suite;
 -- E1: When current_allocations reaches max_allocations, BEFORE INSERT trigger blocks ALLOTTED
 -- Expected: Signal 45000 'Course full: cannot allot'
 START TRANSACTION;
-UPDATE courses SET current_allocations = 4 WHERE course_id = 2;
+UPDATE courses SET current_allocations = max_allocations WHERE course_id = 2;
 CALL assert_sql_error(
     'E.1',
     'Trigger blocks ALLOTTED when course capacity is full',
@@ -198,13 +191,13 @@ ROLLBACK;
 
 
 -- ============================================================================
--- TEST F: Full Allocation Run
+-- TEST F: Full Allocation Run (Merit-first across preference ranks + Cutoffs)
 -- Expected allocations:
---   24CS540: Diya ALLOTTED, Meera ALLOTTED, Sana ALLOTTED
---   24CS551: Anika ALLOTTED
---   24CS560: Vihaan ALLOTTED, Aarav ALLOTTED, Rohan WAITLISTED
---   24CS570: Kabir REJECTED, Rohan ALLOTTED
--- Expected seat usage: 3, 1, 2, 1 for courses 1, 2, 3, 4
+--   24CS540 (cap 2): Diya (9.10) ALLOTTED, Sana (7.10) ALLOTTED -> Cutoff 7.10 (CLOSED)
+--   24CS551 (cap 2): Meera (7.95) ALLOTTED, Anika (6.50) ALLOTTED -> Cutoff 6.50 (CLOSED)
+--   24CS560 (cap 2): Vihaan (9.40) ALLOTTED, Aarav (8.70) ALLOTTED, Rohan (8.40) WAITLISTED -> Cutoff 8.70 (CLOSED)
+--   24CS570 (cap 1): Rohan (8.40) ALLOTTED, Kabir (6.80) WAITLISTED (UNALLOTTED overall) -> Cutoff 8.40 (CLOSED)
+-- Expected seat usage: 2, 2, 2, 1 for courses 1, 2, 3, 4
 -- ============================================================================
 SELECT 'TEST F: Execution of Full Allocation Cycle' AS test_suite;
 
@@ -222,13 +215,14 @@ JOIN courses c ON a.course_id = c.course_id
 JOIN students s ON a.student_id = s.student_id
 ORDER BY c.course_code ASC, a.status ASC, s.cgpa DESC;
 
--- Verify seat usage matches 3, 1, 2, 1
+-- Verify seat usage and computed cutoffs
 SELECT 
-    course_id,
     course_code,
-    current_allocations,
-    max_allocations
-FROM courses
+    seats,
+    allotted_count,
+    cutoff_cgpa,
+    cutoff_status
+FROM course_cutoffs
 ORDER BY course_id ASC;
 
 
@@ -248,7 +242,7 @@ SELECT
 FROM allocations
 GROUP BY status
 ORDER BY status ASC;
--- Expected: ALLOTTED=7, REJECTED=1, WAITLISTED=1 (Total 9)
+-- Expected: ALLOTTED=7, WAITLISTED=2 (Total 9)
 
 SELECT 
     course_id,
@@ -256,7 +250,7 @@ SELECT
     current_allocations
 FROM courses
 ORDER BY course_id ASC;
--- Expected: 3, 1, 2, 1
+-- Expected: 2, 2, 2, 1
 
 
 -- ============================================================================
@@ -268,8 +262,8 @@ SELECT 'TEST H: Deterministic Tie Break Resolution' AS test_suite;
 
 START TRANSACTION;
 -- Insert a dedicated test course with 1 seat
-INSERT INTO courses (course_id, course_code, course_name, credits, min_cgpa_required, max_allocations, current_allocations, department)
-VALUES (99, '24CSTIE', 'Tie Break Course', 3, 7.00, 1, 0, 'CSE');
+INSERT INTO courses (course_id, course_code, course_name, credits, max_allocations, current_allocations, department)
+VALUES (99, '24CSTIE', 'Tie Break Course', 3, 1, 0, 'CSE');
 
 -- Insert two students with exact same CGPA (8.50)
 INSERT INTO students (student_id, name, email, semester, department, cgpa)

@@ -77,7 +77,15 @@ def execute_sql_file(file_path):
 
 @app.route('/')
 def index():
-    return render_template('index.html')
+    return render_template('index.html', initial_view='student')
+
+@app.route('/student')
+def student_view():
+    return render_template('index.html', initial_view='student')
+
+@app.route('/teacher')
+def teacher_view():
+    return render_template('index.html', initial_view='teacher')
 
 @app.route('/api/status')
 def status():
@@ -113,20 +121,22 @@ def overview():
             "allocations": int(execute_mysql_query("SELECT COUNT(*) AS c FROM allocations;")[0]["c"])
         }
 
-        # Courses seat usage
+        # Courses seat usage & computed cutoffs
         courses = execute_mysql_query("""
             SELECT 
-                course_id,
-                course_code,
-                course_name,
-                credits,
-                min_cgpa_required,
-                max_allocations,
-                current_allocations,
-                (max_allocations - current_allocations) AS seats_remaining,
-                department
-            FROM courses
-            ORDER BY course_id ASC;
+                c.course_id,
+                c.course_code,
+                c.course_name,
+                c.credits,
+                c.max_allocations,
+                c.current_allocations,
+                (c.max_allocations - c.current_allocations) AS seats_remaining,
+                c.department,
+                COALESCE(CAST(cc.cutoff_cgpa AS CHAR), '') AS cutoff_cgpa,
+                COALESCE(cc.cutoff_status, 'OPEN') AS cutoff_status
+            FROM courses c
+            LEFT JOIN course_cutoffs cc ON cc.course_id = c.course_id
+            ORDER BY c.course_id ASC;
         """)
 
         total_capacity = sum(int(c["max_allocations"]) for c in courses)
@@ -136,6 +146,7 @@ def overview():
             curr = int(c["current_allocations"])
             max_a = int(c["max_allocations"])
             c["fill_pct"] = round((curr / max_a * 100), 1) if max_a > 0 else 0
+            c["cutoff_cgpa"] = c["cutoff_cgpa"] or None
 
         # Status summary
         status_rows = execute_mysql_query("""
@@ -146,12 +157,14 @@ def overview():
         status_summary = {r["status"]: int(r["count"]) for r in status_rows}
 
         allotted_students_count = int(execute_mysql_query("SELECT COUNT(DISTINCT student_id) AS c FROM allocations WHERE status = 'ALLOTTED';")[0]["c"])
+        unallotted_students_count = max(0, counts["students"] - allotted_students_count)
 
         return jsonify({
             "counts": counts,
             "total_capacity": total_capacity,
             "total_allotted": total_allotted,
             "allotted_students_count": allotted_students_count,
+            "unallotted_students_count": unallotted_students_count,
             "courses": courses,
             "status_summary": status_summary
         })
@@ -235,23 +248,23 @@ def get_student_details(student_id):
                 scp.course_id,
                 c.course_code,
                 c.course_name,
-                c.min_cgpa_required,
+                COALESCE(CAST(cc.cutoff_cgpa AS CHAR), '') AS cutoff_cgpa,
+                COALESCE(cc.cutoff_status, 'OPEN') AS cutoff_status,
                 scp.preference_rank,
                 scp.submitted_at,
                 (SELECT a.status FROM allocations a WHERE a.student_id = {student_id} AND a.course_id = scp.course_id) AS allocation_status
             FROM student_course_preferences scp
             JOIN courses c ON scp.course_id = c.course_id
+            LEFT JOIN course_cutoffs cc ON cc.course_id = c.course_id
             WHERE scp.student_id = {student_id}
             ORDER BY scp.preference_rank ASC;
         """)
 
-        all_courses = execute_mysql_query(f"""
+        all_courses = execute_mysql_query("""
             SELECT 
                 c.course_id,
                 c.course_code,
-                c.course_name,
-                c.min_cgpa_required,
-                ({profile['cgpa']} >= c.min_cgpa_required) AS meets_cutoff
+                c.course_name
             FROM courses c
             ORDER BY c.course_id ASC;
         """)
@@ -287,15 +300,18 @@ def get_courses():
                 c.course_code,
                 c.course_name,
                 c.credits,
-                c.min_cgpa_required,
                 c.max_allocations,
                 c.current_allocations,
-                c.department
+                c.department,
+                COALESCE(CAST(cc.cutoff_cgpa AS CHAR), '') AS cutoff_cgpa,
+                COALESCE(cc.cutoff_status, 'OPEN') AS cutoff_status
             FROM courses c
+            LEFT JOIN course_cutoffs cc ON cc.course_id = c.course_id
             ORDER BY c.course_id ASC;
         """)
 
         for c in courses:
+            c["cutoff_cgpa"] = c["cutoff_cgpa"] or None
             cid = c["course_id"]
             tags = execute_mysql_query(f"""
                 SELECT ct.tag_name 
@@ -468,7 +484,7 @@ def get_demo_students():
 
             # choices
             choices = execute_mysql_query(f"""
-                SELECT scp.course_id, c.course_code, c.course_name, c.min_cgpa_required, scp.preference_rank,
+                SELECT scp.course_id, c.course_code, c.course_name, scp.preference_rank,
                        COALESCE((SELECT a.status FROM allocations a WHERE a.student_id = {sid} AND a.course_id = scp.course_id), 'PENDING') AS alloc_status
                 FROM student_course_preferences scp
                 JOIN courses c ON scp.course_id = c.course_id
@@ -526,8 +542,9 @@ def add_demo_student():
                 VALUES ({new_sid}, {int(cid)}, {rank});
             """)
 
-        # Re-run allocation cycle
-        execute_mysql_command("CALL run_full_allocation_cycle();")
+        # Re-run allocation cycle unless skipped (e.g. student saving preferences before teacher runs allocation)
+        if not data.get("skip_allocation"):
+            execute_mysql_command("CALL run_full_allocation_cycle();")
 
         # Get updated student outcome
         student_outcome = execute_mysql_query(f"""
@@ -552,21 +569,33 @@ def update_demo_student():
     try:
         data = request.json or {}
         student_id = int(data.get("student_id"))
-        name = data.get("name", "").strip()
-        email = data.get("email", "").strip().lower()
-        cgpa = float(data.get("cgpa"))
-        department = data.get("department", "CSE").strip()
-        course_ids = data.get("course_ids", None)
+        course_ids = data.get("course_ids") or data.get("preferences")
 
-        if cgpa < 0.0 or cgpa > 10.0:
-            return jsonify({"success": False, "error": "CGPA must be between 0.00 and 10.00"}), 400
+        update_fields = []
+        if data.get("name") is not None and str(data.get("name")).strip():
+            safe_name = str(data.get("name")).strip().replace("'", "''")
+            update_fields.append(f"name = '{safe_name}'")
+        if data.get("email") is not None and str(data.get("email")).strip():
+            safe_email = str(data.get("email")).strip().lower().replace("'", "''")
+            update_fields.append(f"email = '{safe_email}'")
+        if data.get("department") is not None and str(data.get("department")).strip():
+            safe_dept = str(data.get("department")).strip().replace("'", "''")
+            update_fields.append(f"department = '{safe_dept}'")
+        if data.get("semester") is not None and str(data.get("semester")).strip():
+            safe_sem = str(data.get("semester")).strip().replace("'", "''")
+            update_fields.append(f"semester = '{safe_sem}'")
+        if data.get("cgpa") is not None:
+            cgpa = float(data.get("cgpa"))
+            if cgpa < 0.0 or cgpa > 10.0:
+                return jsonify({"success": False, "error": "CGPA must be between 0.00 and 10.00"}), 400
+            update_fields.append(f"cgpa = {cgpa:.2f}")
 
-        # Update student record
-        execute_mysql_command(f"""
-            UPDATE students 
-            SET name = '{name}', cgpa = {cgpa:.2f}, department = '{department}'
-            WHERE student_id = {student_id};
-        """)
+        if update_fields:
+            execute_mysql_command(f"""
+                UPDATE students 
+                SET {', '.join(update_fields)}
+                WHERE student_id = {student_id};
+            """)
 
         # If updated course preferences were provided
         if course_ids is not None:
@@ -577,8 +606,9 @@ def update_demo_student():
                     VALUES ({student_id}, {int(cid)}, {rank});
                 """)
 
-        # Re-run allocation cycle
-        execute_mysql_command("CALL run_full_allocation_cycle();")
+        # Re-run allocation cycle unless skipped (e.g. student saving preferences before teacher runs allocation)
+        if not data.get("skip_allocation"):
+            execute_mysql_command("CALL run_full_allocation_cycle();")
 
         # Fetch new outcome
         outcome = execute_mysql_query(f"""
@@ -591,7 +621,7 @@ def update_demo_student():
 
         return jsonify({
             "success": True,
-            "message": f"Updated {name} (CGPA {cgpa:.2f}) and refreshed allocations!",
+            "message": f"Updated {outcome['name']} (CGPA {outcome['cgpa']}) and saved changes!",
             "student": outcome
         })
     except Exception as e:

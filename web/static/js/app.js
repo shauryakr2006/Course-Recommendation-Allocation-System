@@ -48,7 +48,7 @@ function populateCourseDropdowns() {
     const isOpt = dd.id.includes('3');
     dd.innerHTML = (isOpt ? `<option value="">-- Optional Choice 3 --</option>` : '') +
       globalCourses.map(c => `
-        <option value="${c.course_id}">${c.course_code} - ${c.course_name} (Min ${c.min_cgpa_required})</option>
+        <option value="${c.course_id}">${c.course_code} - ${c.course_name}</option>
       `).join('');
   });
 }
@@ -84,7 +84,6 @@ function renderDemoCohort() {
     const choicesList = s.course_preferences.map(cp => {
       let cls = 'choice-badge choice-allotted';
       if (cp.alloc_status === 'WAITLISTED') cls = 'choice-badge choice-waitlisted';
-      if (cp.alloc_status === 'REJECTED') cls = 'choice-badge choice-rejected';
       return `<span class="${cls}">#${cp.preference_rank} ${cp.course_code} <span class="choice-status">(${cp.alloc_status.slice(0,4)})</span></span>`;
     }).join(' ');
 
@@ -152,7 +151,7 @@ function renderDemoCourseBars() {
           </div>
         </div>
         <div class="bar-footer">
-          <span>Min CGPA: <strong>${c.min_cgpa_required}</strong></span>
+          <span>Cutoff: <strong>${c.cutoff_cgpa ? c.cutoff_cgpa : 'N/A'}</strong> (${c.cutoff_status || 'OPEN'})</span>
           <span>${c.credits} Credits</span>
         </div>
       </div>
@@ -185,9 +184,9 @@ async function demoBoostKabir() {
   await quickTuneCGPA(3, 6.80, 1.40);
 }
 
-// Scenario 2: Drop Anika
+// Scenario 2: Drop Anika CGPA to test merit reallocation
 async function demoDropAnika() {
-  await quickTuneCGPA(8, 6.50, -0.01);
+  await quickTuneCGPA(8, 6.50, -0.50);
 }
 
 // Scenario 3: Add Top Student
@@ -250,7 +249,7 @@ function renderPreferenceRows(modalType, selectedCourseIds = []) {
         <option value="">-- Select Elective --</option>
         ${globalCourses.map(c => `
           <option value="${c.course_id}" ${String(c.course_id) === String(cid) ? 'selected' : ''}>
-            ${c.course_code} - ${c.course_name} (Min ${c.min_cgpa_required})
+            ${c.course_code} - ${c.course_name}
           </option>
         `).join('')}
       </select>
@@ -517,7 +516,7 @@ async function loadOverview() {
     document.getElementById('kpi-allotted-students').innerText = data.allotted_students_count;
     document.getElementById('kpi-preferences').innerText = data.counts.preferences;
     document.getElementById('kpi-waitlisted').innerText = data.status_summary['WAITLISTED'] || 0;
-    document.getElementById('kpi-rejected').innerText = data.status_summary['REJECTED'] || 0;
+    document.getElementById('kpi-unallotted').innerText = data.unallotted_students_count || 0;
 
     const rate = Math.round((data.allotted_students_count / data.counts.students) * 100) || 0;
     document.getElementById('kpi-allot-rate').innerText = `${rate}% Placed`;
@@ -559,7 +558,7 @@ async function loadOverview() {
             </div>
           </div>
           <div class="bar-footer">
-            <span>Min CGPA: <strong>${c.min_cgpa_required}</strong></span>
+            <span>Cutoff: <strong>${c.cutoff_cgpa ? c.cutoff_cgpa : 'N/A'}</strong> (${c.cutoff_status || 'OPEN'})</span>
             <span>Credits: ${c.credits}</span>
           </div>
         </div>
@@ -628,7 +627,7 @@ function renderCoursesCatalog() {
 
         <div class="catalog-meta-grid">
           <div>Credits: <strong>${c.credits}</strong></div>
-          <div>Min CGPA: <strong>${c.min_cgpa_required}</strong></div>
+          <div>Cutoff: <strong>${c.cutoff_cgpa ? c.cutoff_cgpa : 'N/A'} (${c.cutoff_status || 'OPEN'})</strong></div>
         </div>
 
         <div class="catalog-enrolled-section">
@@ -704,7 +703,6 @@ function renderAllocationsPage() {
     tbody.innerHTML = pageData.map(a => {
       let badge = 'badge-allotted';
       if (a.status === 'WAITLISTED') badge = 'badge-waitlisted';
-      if (a.status === 'REJECTED') badge = 'badge-rejected';
 
       return `
         <tr class="trow-hover">
@@ -851,14 +849,14 @@ async function selectStudent(studentId) {
     document.getElementById('shortlist-count-badge').innerText = `${data.shortlist.length} Eligible Courses`;
 
     if (data.shortlist.length === 0) {
-      sBody.innerHTML = `<tr><td colspan="4" class="empty-row">No courses match tag preferences and CGPA cutoff</td></tr>`;
+      sBody.innerHTML = `<tr><td colspan="4" class="empty-row">No courses match tag preferences</td></tr>`;
     } else {
       sBody.innerHTML = data.shortlist.map(s => `
         <tr class="trow-hover">
           <td class="td-pad font-bold">${s.course_code}</td>
           <td class="td-pad">${s.course_name}</td>
           <td class="td-pad"><span class="badge badge-teal">Tag Priority #${s.tag_preference_rank}</span></td>
-          <td class="td-pad text-success font-semibold small">✓ Meets Cutoff</td>
+          <td class="td-pad text-success font-semibold small">✓ Tag Matched</td>
         </tr>
       `).join('');
     }
@@ -867,7 +865,6 @@ async function selectStudent(studentId) {
     cpBody.innerHTML = data.course_preferences.map(cp => {
       let badge = 'badge-allotted';
       if (cp.allocation_status === 'WAITLISTED') badge = 'badge-waitlisted';
-      if (cp.allocation_status === 'REJECTED') badge = 'badge-rejected';
 
       return `
         <tr class="trow-hover">
@@ -876,7 +873,7 @@ async function selectStudent(studentId) {
             <span class="font-bold">${cp.course_code}</span>
             <span class="text-muted small block">${cp.course_name}</span>
           </td>
-          <td class="td-pad mono text-muted">${cp.min_cgpa_required}</td>
+          <td class="td-pad mono text-muted">${cp.cutoff_cgpa ? cp.cutoff_cgpa : 'OPEN'}</td>
           <td class="td-pad mono text-muted small">${cp.submitted_at}</td>
           <td class="td-pad"><span class="badge ${badge}">${cp.allocation_status || 'PENDING'}</span></td>
         </tr>
@@ -1009,3 +1006,262 @@ function showToast(msg, type = "info") {
     toast.style.opacity = "0";
   }, 3500);
 }
+
+
+// =====================================================================
+// VIEW SWITCHER (STUDENT VIEW vs TEACHER VIEW) & STUDENT PORTAL
+// =====================================================================
+let currentView = window.INITIAL_VIEW || 'student';
+let activeStudentId = null;
+
+function switchView(view) {
+  currentView = view === 'teacher' ? 'teacher' : 'student';
+  document.body.classList.remove('view-student', 'view-teacher');
+  document.body.classList.add(`view-${currentView}`);
+
+  const btnStudent = document.getElementById('btn-view-student');
+  const btnTeacher = document.getElementById('btn-view-teacher');
+  if (btnStudent) btnStudent.classList.toggle('active', currentView === 'student');
+  if (btnTeacher) btnTeacher.classList.toggle('active', currentView === 'teacher');
+
+  if (currentView === 'student') {
+    loadStudentPicker();
+    switchTab('tab-student-portal');
+  } else {
+    switchTab('tab-dashboard');
+  }
+}
+
+async function loadStudentPicker() {
+  const select = document.getElementById('select-active-student');
+  if (!select) return;
+  try {
+    const res = await fetch('/api/students');
+    const data = await res.json();
+    const students = data.students || data || [];
+    if (!students.length) {
+      select.innerHTML = '<option value="">No students found</option>';
+      return;
+    }
+    select.innerHTML = students.map(s => {
+      const id = s.student_id || s.id;
+      const name = s.name || s.student_name || `Student ${id}`;
+      const cgpa = s.cgpa !== undefined ? ` (CGPA: ${s.cgpa})` : '';
+      return `<option value="${id}">${name}${cgpa}</option>`;
+    }).join('');
+
+    if (!activeStudentId || !students.some(s => String(s.student_id || s.id) === String(activeStudentId))) {
+      activeStudentId = students[0].student_id || students[0].id;
+    }
+    select.value = activeStudentId;
+    await loadStudentPortal(activeStudentId);
+  } catch (err) {
+    console.error('Failed to load student picker:', err);
+  }
+}
+
+async function selectActiveStudent(studentId) {
+  activeStudentId = studentId;
+  if (studentId) {
+    await loadStudentPortal(studentId);
+  }
+}
+
+async function loadStudentPortal(studentId) {
+  const nameEl = document.getElementById('sp-student-name');
+  const metaEl = document.getElementById('sp-student-meta');
+  const allocEl = document.getElementById('sp-allocations-list');
+  const prefEl = document.getElementById('sp-preferences-form');
+  if (!allocEl || !prefEl) return;
+
+  try {
+    const [studentRes, coursesRes] = await Promise.all([
+      fetch(`/api/student/${studentId}`),
+      fetch('/api/courses')
+    ]);
+    const studentData = await studentRes.json();
+    const coursesData = await coursesRes.json();
+
+    const profile = studentData.profile || studentData.student || {};
+    const coursePrefs = studentData.course_preferences || [];
+    const allottedCode = studentData.allotted_course || 'UNALLOTTED';
+    const courses = coursesData.courses || coursesData || [];
+
+    if (nameEl) nameEl.textContent = profile.name || `Student #${studentId}`;
+    if (metaEl) {
+      const parts = [
+        `ID: ${profile.student_id || studentId}`,
+        profile.email ? profile.email : null,
+        `CGPA: ${profile.cgpa ?? 'N/A'}`,
+        profile.department || 'General',
+        profile.semester ? `Sem ${profile.semester}` : null
+      ].filter(Boolean);
+      metaEl.textContent = parts.join(' • ');
+    }
+
+    const editNameEl = document.getElementById('sp-edit-name');
+    const editEmailEl = document.getElementById('sp-edit-email');
+    const editDeptEl = document.getElementById('sp-edit-dept');
+    const editSemEl = document.getElementById('sp-edit-sem');
+    const viewCgpaEl = document.getElementById('sp-view-cgpa');
+    const cgpaBadgeEl = document.getElementById('sp-cgpa-badge');
+    if (editNameEl) editNameEl.value = profile.name || '';
+    if (editEmailEl) editEmailEl.value = profile.email || '';
+    if (editDeptEl) editDeptEl.value = profile.department || '';
+    if (editSemEl) editSemEl.value = profile.semester || '';
+    if (viewCgpaEl) viewCgpaEl.value = profile.cgpa ?? 'N/A';
+    if (cgpaBadgeEl) cgpaBadgeEl.textContent = `CGPA: ${profile.cgpa ?? 'N/A'}`;
+
+    const allottedRows = coursePrefs.filter(
+      p => p.allocation_status === 'ALLOTTED' || (allottedCode !== 'UNALLOTTED' && p.course_code === allottedCode)
+    );
+
+    if (!allottedRows.length) {
+      allocEl.innerHTML = `
+        <tr>
+          <td colspan="3">
+            <div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:8px;">
+              <span class="demo-pill" style="background:#fef3c7;color:#92400e;">Pending</span>
+              <span class="small text-muted">No courses allotted yet. Wait for the teacher to run the allocation cycle.</span>
+            </div>
+          </td>
+        </tr>
+      `;
+    } else {
+      const reason = studentData.allocation_reason || '';
+      allocEl.innerHTML = allottedRows.map(a => `
+        <tr>
+          <td colspan="3">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;background:#f0fdf4;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:8px;">
+              <div>
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:3px;">
+                  <span class="demo-pill" style="background:#dcfce7;color:#166534;font-weight:700;">${a.course_code || 'COURSE'}</span>
+                  <span class="font-bold text-slate-900" style="font-size:0.95rem;">${a.course_name || 'Course'}</span>
+                </div>
+                <div class="small text-muted">
+                  ${a.preference_rank ? `Matched Preference #${a.preference_rank}` : 'Allotted'}${reason ? ` • ${reason}` : ''}
+                </div>
+              </div>
+              <span class="demo-pill" style="background:#16a34a;color:#ffffff;font-weight:700;">ALLOTTED</span>
+            </div>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    const prefMap = {};
+    coursePrefs.forEach(p => {
+      prefMap[p.course_id] = p.preference_rank || '';
+    });
+
+    prefEl.innerHTML = courses.map(c => {
+      const cid = c.course_id || c.id;
+      const val = String(prefMap[cid] || '');
+      const rankOptions = ['<option value="">—</option>'];
+      for (let i = 1; i <= courses.length; i++) {
+        rankOptions.push(`<option value="${i}" ${val === String(i) ? 'selected' : ''}>#${i}</option>`);
+      }
+      const cap = c.max_allocations ?? c.max_capacity ?? c.capacity;
+      const cur = c.current_allocations ?? 0;
+      const capLabel = cap !== undefined && cap !== null ? `${cur} / ${cap} seats` : '—';
+      const cutoffInfo = c.cutoff_cgpa ? ` • Cutoff: ${c.cutoff_cgpa} (${c.cutoff_status})` : '';
+      return `
+        <tr>
+          <td>
+            <div class="font-semibold text-slate-900">${c.course_name || c.title}</div>
+            <div class="small text-muted">${c.course_code || ''}${cutoffInfo}</div>
+          </td>
+          <td><span class="demo-pill">${capLabel}</span></td>
+          <td>
+            <select class="sp-pref-input" data-course-id="${cid}" style="padding: 6px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; font-size: 0.85rem; font-weight: 600; color: #0f172a; min-width: 72px;">
+              ${rankOptions.join('')}
+            </select>
+          </td>
+        </tr>
+      `;
+    }).join('');
+  } catch (err) {
+    console.error('Failed to load student portal:', err);
+    allocEl.innerHTML = '<p class="text-sm text-red-500">Error loading student data.</p>';
+  }
+}
+
+async function saveStudentPreferences() {
+  if (!activeStudentId) return;
+  const inputs = document.querySelectorAll('.sp-pref-input');
+  const preferences = [];
+  const seenRanks = new Set();
+  for (const inp of inputs) {
+    const rank = parseInt(inp.value, 10);
+    if (!isNaN(rank) && rank > 0) {
+      if (seenRanks.has(rank)) {
+        if (typeof showToast === 'function') showToast(`Duplicate rank #${rank}. Please assign unique ranks.`, 'error');
+        return;
+      }
+      seenRanks.add(rank);
+      preferences.push({ course_id: parseInt(inp.dataset.courseId, 10), rank });
+    }
+  }
+  preferences.sort((a, b) => a.rank - b.rank);
+
+  const nameVal = document.getElementById('sp-edit-name')?.value?.trim();
+  const emailVal = document.getElementById('sp-edit-email')?.value?.trim();
+  const deptVal = document.getElementById('sp-edit-dept')?.value?.trim();
+  const semVal = document.getElementById('sp-edit-sem')?.value?.trim();
+
+  try {
+    const res = await fetch('/api/demo/update-student', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        student_id: parseInt(activeStudentId, 10),
+        name: nameVal,
+        email: emailVal,
+        department: deptVal,
+        semester: semVal,
+        course_ids: preferences.map(p => p.course_id),
+        skip_allocation: true
+      })
+    });
+    const result = await res.json();
+    if (res.ok && !result.error) {
+      if (typeof showToast === 'function') showToast('Profile & preferences saved!', 'success');
+      await loadStudentPicker();
+    } else {
+      if (typeof showToast === 'function') showToast(result.error || 'Failed to save preferences', 'error');
+    }
+  } catch (err) {
+    console.error('Save preferences failed:', err);
+  }
+}
+
+async function exportAllocationsCSV() {
+  try {
+    const res = await fetch('/api/allocations');
+    const data = await res.json();
+    const rows = data.allocations || data || [];
+    if (!rows.length) {
+      if (typeof showToast === 'function') showToast('No allocations to export', 'info');
+      return;
+    }
+    const headers = Object.keys(rows[0]);
+    const csv = [
+      headers.join(','),
+      ...rows.map(r => headers.map(h => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(','))
+    ].join('\n');
+
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'allocations_export.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    console.error('Export CSV failed:', err);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  switchView(window.INITIAL_VIEW || 'student');
+});

@@ -19,11 +19,25 @@ CREATE TABLE IF NOT EXISTS courses (
     course_code VARCHAR(20) NOT NULL UNIQUE,
     course_name VARCHAR(100) NOT NULL,
     credits INT NOT NULL CHECK (credits > 0),
-    min_cgpa_required DECIMAL(4,2) NOT NULL CHECK (min_cgpa_required >= 0.00 AND min_cgpa_required <= 10.00),
     max_allocations INT NOT NULL CHECK (max_allocations > 0),
     current_allocations INT NOT NULL DEFAULT 0 CHECK (current_allocations >= 0),
     department VARCHAR(50) NOT NULL
 );
+
+-- Idempotent migration: drop legacy min_cgpa_required column if present
+SET @drop_min_cgpa = (
+    SELECT IF(
+        EXISTS(
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = 'courses' AND column_name = 'min_cgpa_required'
+        ),
+        'ALTER TABLE courses DROP COLUMN min_cgpa_required',
+        'SELECT 1'
+    )
+);
+PREPARE stmt_drop_min_cgpa FROM @drop_min_cgpa;
+EXECUTE stmt_drop_min_cgpa;
+DEALLOCATE PREPARE stmt_drop_min_cgpa;
 
 -- Course tags table
 CREATE TABLE IF NOT EXISTS course_tags (
@@ -67,7 +81,7 @@ CREATE TABLE IF NOT EXISTS allocations (
     allocation_id INT AUTO_INCREMENT PRIMARY KEY,
     student_id INT NOT NULL,
     course_id INT NOT NULL,
-    status ENUM('ALLOTTED', 'WAITLISTED', 'REJECTED') NOT NULL,
+    status ENUM('ALLOTTED', 'WAITLISTED') NOT NULL,
     allocated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uq_student_course (student_id, course_id),
     KEY idx_allocations_student_id (student_id),
@@ -76,7 +90,23 @@ CREATE TABLE IF NOT EXISTS allocations (
     FOREIGN KEY (course_id) REFERENCES courses(course_id) ON DELETE CASCADE
 );
 
--- View for student course shortlist based on tag preferences and CGPA cutoff
+-- Ensure legacy REJECTED rows/enum values are cleaned up on existing databases
+DELETE FROM allocations WHERE status NOT IN ('ALLOTTED', 'WAITLISTED');
+ALTER TABLE allocations MODIFY COLUMN status ENUM('ALLOTTED', 'WAITLISTED') NOT NULL;
+
+-- Course cutoffs table (populated at the end of each allocation cycle)
+CREATE TABLE IF NOT EXISTS course_cutoffs (
+    course_id INT PRIMARY KEY,
+    course_code VARCHAR(20) NOT NULL UNIQUE,
+    seats INT NOT NULL,
+    allotted_count INT NOT NULL DEFAULT 0,
+    cutoff_cgpa DECIMAL(4,2) NULL,
+    cutoff_status ENUM('OPEN', 'CLOSED') NOT NULL DEFAULT 'OPEN',
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (course_id) REFERENCES courses(course_id) ON DELETE CASCADE
+);
+
+-- View for student course shortlist based on tag preferences
 CREATE OR REPLACE VIEW v_student_shortlist AS
 SELECT 
     s.student_id,
@@ -89,7 +119,6 @@ FROM students s
 JOIN student_tag_preferences stp ON s.student_id = stp.student_id
 JOIN course_tag_map ctm ON stp.tag_id = ctm.tag_id
 JOIN courses c ON ctm.course_id = c.course_id
-WHERE s.cgpa >= c.min_cgpa_required
 GROUP BY s.student_id, s.name, c.course_id, c.course_code, c.course_name
 ORDER BY s.student_id ASC, tag_preference_rank ASC;
 
@@ -132,22 +161,24 @@ BEGIN
 END //
 DELIMITER ;
 
--- Procedure to allocate seats for a single course
+-- Procedure to allocate seats for a single course (idempotent, merit & preference tie-broken)
 DROP PROCEDURE IF EXISTS allocate_courses;
 DELIMITER //
 CREATE PROCEDURE allocate_courses(IN p_course_id INT)
 BEGIN
     DECLARE v_max INT;
-    DECLARE v_current INT;
     DECLARE v_available INT;
-    DECLARE v_min_cgpa DECIMAL(4,2);
 
-    SELECT max_allocations, current_allocations, min_cgpa_required
-    INTO v_max, v_current, v_min_cgpa
+    -- Safe to re-run: clear previous allocations for this course first
+    DELETE FROM allocations WHERE course_id = p_course_id;
+    UPDATE courses SET current_allocations = 0 WHERE course_id = p_course_id;
+
+    SELECT max_allocations
+    INTO v_max
     FROM courses
     WHERE course_id = p_course_id;
 
-    SET v_available = v_max - v_current;
+    SET v_available = COALESCE(v_max, 0);
 
     INSERT INTO allocations (student_id, course_id, status)
     SELECT 
@@ -166,7 +197,6 @@ BEGIN
         FROM student_course_preferences scp
         JOIN students s ON scp.student_id = s.student_id
         WHERE scp.course_id = p_course_id
-          AND s.cgpa >= v_min_cgpa
           AND s.student_id NOT IN (
               SELECT a.student_id 
               FROM allocations a 
@@ -174,21 +204,10 @@ BEGIN
           )
     ) ranked
     ORDER BY ranked.rn ASC;
-
-    INSERT INTO allocations (student_id, course_id, status)
-    SELECT 
-        s.student_id,
-        p_course_id,
-        'REJECTED'
-    FROM student_course_preferences scp
-    JOIN students s ON scp.student_id = s.student_id
-    WHERE scp.course_id = p_course_id
-      AND s.cgpa < v_min_cgpa
-    ORDER BY s.student_id ASC;
 END //
 DELIMITER ;
 
--- Procedure to allocate unallotted students to the best available eligible course based on CGPA
+-- Procedure to allocate unallotted students to the best available course based on CGPA
 DROP PROCEDURE IF EXISTS allocate_unallotted_fallback;
 DELIMITER //
 CREATE PROCEDURE allocate_unallotted_fallback()
@@ -219,11 +238,10 @@ BEGIN
         SELECT c.course_id INTO v_best_cid
         FROM courses c
         WHERE c.current_allocations < c.max_allocations
-          AND v_cgpa >= c.min_cgpa_required
           AND c.course_id NOT IN (
               SELECT a.course_id FROM allocations a WHERE a.student_id = v_sid
           )
-        ORDER BY c.min_cgpa_required DESC, c.credits DESC, c.course_id ASC
+        ORDER BY c.credits DESC, c.course_id ASC
         LIMIT 1;
 
         IF v_best_cid IS NOT NULL THEN
@@ -235,31 +253,97 @@ BEGIN
 END //
 DELIMITER ;
 
--- Procedure to execute an idempotent full allocation cycle across all courses
+-- Procedure to execute an idempotent full allocation cycle:
+-- Processes highest-CGPA students first across their ranked preferences,
+-- runs fallback for remaining open seats, and computes course cutoffs.
 DROP PROCEDURE IF EXISTS run_full_allocation_cycle;
 DELIMITER //
 CREATE PROCEDURE run_full_allocation_cycle()
 BEGIN
     DECLARE done INT DEFAULT FALSE;
+    DECLARE v_sid INT;
     DECLARE v_cid INT;
-    DECLARE cur_courses CURSOR FOR 
-        SELECT course_id FROM courses ORDER BY course_id ASC;
+    DECLARE v_current INT;
+    DECLARE v_max INT;
+    DECLARE v_allotted BOOLEAN DEFAULT FALSE;
+
+    DECLARE cur_students CURSOR FOR
+        SELECT s.student_id
+        FROM students s
+        LEFT JOIN (
+            SELECT student_id, MIN(submitted_at) AS first_submitted_at
+            FROM student_course_preferences
+            GROUP BY student_id
+        ) p ON p.student_id = s.student_id
+        ORDER BY s.cgpa DESC, COALESCE(p.first_submitted_at, '9999-12-31 23:59:59') ASC, s.student_id ASC;
+
+    DECLARE cur_prefs CURSOR FOR
+        SELECT scp.course_id
+        FROM student_course_preferences scp
+        WHERE scp.student_id = v_sid
+        ORDER BY scp.preference_rank ASC, scp.submitted_at ASC, scp.course_id ASC;
+
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = TRUE;
 
+    -- Safe to re-run: clear previous allocations, cutoffs, and counters
+    DELETE FROM course_cutoffs;
     DELETE FROM allocations;
     UPDATE courses SET current_allocations = 0;
 
-    OPEN cur_courses;
-    read_loop: LOOP
-        FETCH cur_courses INTO v_cid;
+    OPEN cur_students;
+    student_loop: LOOP
+        FETCH cur_students INTO v_sid;
         IF done THEN
-            LEAVE read_loop;
+            LEAVE student_loop;
         END IF;
-        CALL allocate_courses(v_cid);
-    END LOOP;
-    CLOSE cur_courses;
 
-    -- Allocate remaining unallotted students to best available course by CGPA
+        SET v_allotted = FALSE;
+        OPEN cur_prefs;
+        pref_loop: LOOP
+            FETCH cur_prefs INTO v_cid;
+            IF done THEN
+                LEAVE pref_loop;
+            END IF;
+
+            SELECT current_allocations, max_allocations
+            INTO v_current, v_max
+            FROM courses
+            WHERE course_id = v_cid;
+
+            IF v_current < v_max THEN
+                INSERT INTO allocations (student_id, course_id, status)
+                VALUES (v_sid, v_cid, 'ALLOTTED');
+                SET v_allotted = TRUE;
+                LEAVE pref_loop;
+            ELSE
+                INSERT INTO allocations (student_id, course_id, status)
+                VALUES (v_sid, v_cid, 'WAITLISTED');
+            END IF;
+        END LOOP pref_loop;
+        CLOSE cur_prefs;
+        SET done = FALSE;
+    END LOOP student_loop;
+    CLOSE cur_students;
+
+    -- Allocate remaining unallotted students to best available open course by CGPA
     CALL allocate_unallotted_fallback();
+
+    -- Compute and store cutoff CGPA for each course
+    INSERT INTO course_cutoffs (course_id, course_code, seats, allotted_count, cutoff_cgpa, cutoff_status)
+    SELECT
+        c.course_id,
+        c.course_code,
+        c.max_allocations AS seats,
+        c.current_allocations AS allotted_count,
+        MIN(CASE WHEN a.status = 'ALLOTTED' THEN s.cgpa END) AS cutoff_cgpa,
+        CASE
+            WHEN c.current_allocations < c.max_allocations THEN 'OPEN'
+            ELSE 'CLOSED'
+        END AS cutoff_status
+    FROM courses c
+    LEFT JOIN allocations a ON c.course_id = a.course_id AND a.status = 'ALLOTTED'
+    LEFT JOIN students s ON a.student_id = s.student_id
+    GROUP BY c.course_id, c.course_code, c.max_allocations, c.current_allocations
+    ORDER BY c.course_id ASC;
 END //
 DELIMITER ;

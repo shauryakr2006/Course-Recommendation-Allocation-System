@@ -23,8 +23,26 @@
           </div>
         </div>
 
-        <!-- Controls & Dataset Switcher -->
+        <!-- Controls & View Switcher -->
         <div class="header-controls">
+          <!-- View Switcher -->
+          <div class="view-switcher" role="group" aria-label="Switch View">
+            <button onclick="switchView('student')" id="btn-view-student" class="view-btn active">
+              Student View
+            </button>
+            <button onclick="switchView('teacher')" id="btn-view-teacher" class="view-btn">
+              Teacher View
+            </button>
+          </div>
+
+          <!-- Student Selector (Visible in Student View) -->
+          <div id="student-picker-wrap" class="dataset-selector">
+            <span class="dataset-label">Student:</span>
+            <select id="select-active-student" onchange="selectActiveStudent(this.value)">
+              <option value="">Loading students...</option>
+            </select>
+          </div>
+
           <div class="dataset-selector">
             <span class="dataset-label">Cohort:</span>
             <select id="select-dataset" onchange="switchDataset(this.value)">
@@ -33,12 +51,16 @@
             </select>
           </div>
 
-          <button onclick="runAllocationCycle()" id="btn-run-cycle" class="btn btn-success">
+          <button onclick="runAllocationCycle()" id="btn-run-cycle" class="btn btn-success teacher-only">
             <span data-icon="play"></span>
             <span>Run Allocation</span>
           </button>
 
-          <button onclick="resetCurrentDatabase()" title="Reset active dataset" class="btn btn-ghost">
+          <button onclick="exportAllocationsCSV()" id="btn-export-csv" class="btn btn-ghost teacher-only" title="Export allocations to CSV">
+            <span>Export CSV</span>
+          </button>
+
+          <button onclick="resetCurrentDatabase()" id="btn-reset-db" title="Reset active dataset" class="btn btn-ghost teacher-only">
             <span data-icon="arrow-counter"></span>
             <span>Reset</span>
           </button>
@@ -46,22 +68,30 @@
 
       </div>
 
-      <!-- MAIN TABS NAVIGATION (Clean 5 tabs) -->
+      <!-- MAIN TABS NAVIGATION -->
       <nav class="nav-tabs">
-        <button onclick="switchTab('tab-demo')" id="nav-tab-demo" class="nav-tab active">
-          <span data-icon="test-tube"></span><span>Demo Sandbox</span>
+        <!-- Student View Tabs -->
+        <button onclick="switchTab('tab-student-portal')" id="nav-tab-student-portal" class="nav-tab student-only active">
+          <span data-icon="user-focus"></span><span>My Preferences & Allotment</span>
         </button>
-        <button onclick="switchTab('tab-dashboard')" id="nav-tab-dashboard" class="nav-tab">
+
+        <!-- Teacher View Tabs -->
+        <button onclick="switchTab('tab-dashboard')" id="nav-tab-dashboard" class="nav-tab teacher-only">
           <span data-icon="chart-donut"></span><span>Allocations & Metrics</span>
         </button>
+        <button onclick="switchTab('tab-students')" id="nav-tab-students" class="nav-tab teacher-only">
+          <span data-icon="user-focus"></span><span>All Students (<span id="nav-students-count">10</span>)</span>
+        </button>
+        <button onclick="switchTab('tab-demo')" id="nav-tab-demo" class="nav-tab teacher-only">
+          <span data-icon="test-tube"></span><span>Allocation Simulator</span>
+        </button>
+
+        <!-- Shared Tabs (Both Views) -->
         <button onclick="switchTab('tab-courses')" id="nav-tab-courses" class="nav-tab">
           <span data-icon="books"></span><span>Course Catalog (<span id="nav-courses-count">7</span>)</span>
         </button>
-        <button onclick="switchTab('tab-students')" id="nav-tab-students" class="nav-tab">
-          <span data-icon="user-focus"></span><span>Student Explorer (<span id="nav-students-count">10</span>)</span>
-        </button>
         <button onclick="switchTab('tab-architecture')" id="nav-tab-architecture" class="nav-tab">
-          <span data-icon="cpu"></span><span>System Architecture & Engine</span>
+          <span data-icon="cpu"></span><span>How Allocation Works</span>
         </button>
       </nav>
     </div>
@@ -74,9 +104,117 @@
   <main class="site-main">
 
     <!-- ===================================================================== -->
+    <!-- STUDENT PORTAL: MY PREFERENCES & ALLOTMENT                            -->
+    <!-- ===================================================================== -->
+    <section id="tab-student-portal" class="tab-pane space-y-6">
+      <div class="demo-top-bar">
+        <div>
+          <div class="flex items-center gap-2 mb-1">
+            <span class="demo-pill">Student Portal</span>
+            <span id="sp-student-meta" class="small text-muted">Select a student from the top bar</span>
+          </div>
+          <h2 id="sp-student-name" class="font-bold text-slate-900" style="font-size:1.25rem;letter-spacing:-0.02em;">My Preferences &amp; Allotment</h2>
+          <p class="demo-subtitle mt-1">
+            Review your current course allotments and rank your preferred courses for the allocation cycle.
+          </p>
+        </div>
+
+        <div class="demo-actions">
+          <button onclick="saveStudentPreferences()" id="btn-save-prefs" class="btn btn-primary">
+            <span data-icon="check-circle"></span>
+            <span>Save Profile &amp; Preferences</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Student Profile Details (Editable except CGPA) -->
+      <div class="demo-table-card">
+        <div class="demo-table-header">
+          <div>
+            <h3 class="demo-table-title">My Profile Details</h3>
+            <p class="small text-muted">Update your personal details below (CGPA is verified by faculty and cannot be edited)</p>
+          </div>
+          <span id="sp-cgpa-badge" class="demo-pill">CGPA: —</span>
+        </div>
+        <div style="padding: 16px 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px;">
+          <div>
+            <label class="small text-muted" style="display:block; margin-bottom:4px; font-weight:600;">Full Name</label>
+            <input type="text" id="sp-edit-name" class="form-input" placeholder="Student Name" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px;" />
+          </div>
+          <div>
+            <label class="small text-muted" style="display:block; margin-bottom:4px; font-weight:600;">Email</label>
+            <input type="email" id="sp-edit-email" class="form-input" placeholder="Email Address" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px;" />
+          </div>
+          <div>
+            <label class="small text-muted" style="display:block; margin-bottom:4px; font-weight:600;">Department</label>
+            <input type="text" id="sp-edit-dept" class="form-input" placeholder="Department" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px;" />
+          </div>
+          <div>
+            <label class="small text-muted" style="display:block; margin-bottom:4px; font-weight:600;">Semester</label>
+            <input type="text" id="sp-edit-sem" class="form-input" placeholder="Semester" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px;" />
+          </div>
+          <div>
+            <label class="small text-muted" style="display:block; margin-bottom:4px; font-weight:600;">CGPA (Read-only)</label>
+            <input type="text" id="sp-view-cgpa" class="form-input" disabled style="width:100%; padding:8px 10px; border:1px solid #e2e8f0; border-radius:6px; background:#f1f5f9; color:#64748b; cursor:not-allowed;" />
+          </div>
+        </div>
+      </div>
+
+      <div class="demo-split">
+        <!-- Left: Allotted Courses -->
+        <div class="demo-table-card">
+          <div class="demo-table-header">
+            <div>
+              <h3 class="demo-table-title">My Allotted Courses</h3>
+              <p class="small text-muted">Results from the latest allocation cycle</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Course</th>
+                  <th>Preference</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="sp-allocations-list">
+                <tr><td colspan="3" class="text-muted">Loading allocations...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Right: Enter / Update Preferences -->
+        <div class="demo-table-card">
+          <div class="demo-table-header">
+            <div>
+              <h3 class="demo-table-title">Enter Course Preferences</h3>
+              <p class="small text-muted">Rank courses (1 = highest priority)</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Course</th>
+                  <th>Capacity</th>
+                  <th>Rank</th>
+                </tr>
+              </thead>
+              <tbody id="sp-preferences-form">
+                <tr><td colspan="3" class="text-muted">Loading courses...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
     <!-- TAB 1: LIVE DEMO SANDBOX (10 STUDENTS) -->
     <!-- ===================================================================== -->
-    <section id="tab-demo" class="tab-pane active space-y-6">
+    <section id="tab-demo" class="tab-pane space-y-6">
       
       <!-- Top Action Bar -->
       <div class="demo-top-bar">
@@ -129,10 +267,10 @@
           <!-- Scenario 2 -->
           <button onclick="demoDropAnika()" class="scenario-btn scenario-rose">
             <div class="scenario-title">
-              <span>2. Cutoff Boundary</span>
+              <span>2. Merit Reallocation</span>
               <span data-icon="arrow-dn-right"></span>
             </div>
-            <p class="scenario-desc">Drop Anika to 6.49 &rarr; Rejects 24CS551</p>
+            <p class="scenario-desc">Drop Anika to 6.00 &rarr; Updates 24CS551 Cutoff</p>
           </button>
 
           <!-- Scenario 3 -->
@@ -248,11 +386,11 @@
 
         <div class="kpi-card">
           <div class="kpi-card-header">
-            <span class="kpi-label">Rejected</span>
+            <span class="kpi-label">Unallotted</span>
             <span data-icon="x-circle" class="kpi-icon" style="color:var(--rose)"></span>
           </div>
-          <div id="kpi-rejected" class="kpi-value kpi-value-rose">1</div>
-          <span class="kpi-sub">Below CGPA Cutoff</span>
+          <div id="kpi-unallotted" class="kpi-value kpi-value-rose">0</div>
+          <span class="kpi-sub">No Seat Available</span>
         </div>
       </div>
 
@@ -293,7 +431,6 @@
               <option value="ALL">All Statuses</option>
               <option value="ALLOTTED">ALLOTTED</option>
               <option value="WAITLISTED">WAITLISTED</option>
-              <option value="REJECTED">REJECTED</option>
             </select>
           </div>
         </div>
@@ -432,10 +569,10 @@
             <div class="flex items-center justify-between pb-2" style="border-bottom:1px solid var(--slate-100)">
               <div>
                 <div class="flex items-center gap-2">
-                  <h4 class="font-bold text-slate-900" style="font-size:0.85rem;">Course Catalog Alignment & Cutoff Verification</h4>
+                  <h4 class="font-bold text-slate-900" style="font-size:0.85rem;">Course Catalog Alignment</h4>
                   <span class="badge badge-teal">SQL VIEW (v_student_shortlist)</span>
                 </div>
-                <p class="small text-muted mt-1">Cross-references interest tracks and validates <code class="mono">s.cgpa &gt;= c.min_cgpa_required</code> prerequisite cutoffs.</p>
+                <p class="small text-muted mt-1">Cross-references student interest tracks with course tag classifications.</p>
               </div>
               <span id="shortlist-count-badge" class="badge badge-unallotted">Eligible Courses</span>
             </div>
@@ -475,7 +612,7 @@
                   <tr>
                     <th>Preference Rank</th>
                     <th>Course Code & Name</th>
-                    <th>Min Cutoff</th>
+                    <th>Course Cutoff</th>
                     <th>Submitted Timestamp</th>
                     <th>Allocation Disposition</th>
                   </tr>
@@ -607,22 +744,21 @@
           <div class="schema-box">
             <span class="schema-table-name">allocate_courses(IN p_course_id INT) (STORED PROCEDURE)</span>
             <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
-              Calculates available seats (<code class="mono">max_allocations - current_allocations</code>). Selects eligible students meeting cutoff without an existing allotment, 
-              ranks them via <code class="mono">ROW_NUMBER()</code>, inserts <code class="mono">ALLOTTED</code> up to capacity, <code class="mono">WAITLISTED</code> for excess, and <code class="mono">REJECTED</code> for below-cutoff applicants.
+              Clears existing allocations for the course, ranks applicants via <code class="mono">ROW_NUMBER()</code> by CGPA, preference rank, timestamp, and student ID, inserting <code class="mono">ALLOTTED</code> up to <code class="mono">max_allocations</code> and <code class="mono">WAITLISTED</code> for excess.
             </p>
           </div>
 
           <div class="schema-box">
             <span class="schema-table-name">run_full_allocation_cycle() (STORED PROCEDURE)</span>
             <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
-              Ensures total idempotency: deletes existing <code class="mono">allocations</code>, resets <code class="mono">courses.current_allocations = 0</code>, 
-              iterates through courses calling <code class="mono">allocate_courses()</code>, and finally executes <code class="mono">allocate_unallotted_fallback()</code> to place any unallotted students into best-fit remaining seats by CGPA.
+              Ensures total idempotency: clears <code class="mono">course_cutoffs</code> and <code class="mono">allocations</code>, resets <code class="mono">courses.current_allocations = 0</code>, 
+              processes highest-CGPA students first across their ranked preferences, runs <code class="mono">allocate_unallotted_fallback()</code> for remaining open seats, and computes each course's cutoff CGPA in <code class="mono">course_cutoffs</code>.
             </p>
           </div>
           <div class="schema-box">
             <span class="schema-table-name">allocate_unallotted_fallback() (STORED PROCEDURE)</span>
             <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
-              Identifies students without an allotment and evaluates available seats across all courses. Assigns the highest-tier eligible elective (<code class="mono">ORDER BY min_cgpa_required DESC, credits DESC</code>) based on academic merit.
+              Identifies students without an allotment and evaluates available seats across all courses. Assigns the best available elective (<code class="mono">ORDER BY credits DESC, course_id ASC</code>) based on academic merit.
             </p>
           </div>
         </div>
@@ -657,7 +793,7 @@
           </div>
           <div class="schema-box">
             <span class="schema-table-name">courses</span>
-            <p class="schema-fields">(course_id PK AI, course_code UNIQUE, course_name, credits CHECK>0, min_cgpa_required, max_allocations, current_allocations, department)</p>
+            <p class="schema-fields">(course_id PK AI, course_code UNIQUE, course_name, credits CHECK>0, max_allocations, current_allocations, department)</p>
           </div>
           <div class="schema-box">
             <span class="schema-table-name">course_tags</span>
@@ -675,9 +811,13 @@
             <span class="schema-table-name">student_course_preferences</span>
             <p class="schema-fields">(student_id FK, course_id FK, preference_rank CHECK>0, submitted_at, PK(student_id, course_id)) ON DELETE CASCADE</p>
           </div>
-          <div class="schema-box schema-full-width">
+          <div class="schema-box">
             <span class="schema-table-name">allocations</span>
-            <p class="schema-fields">(allocation_id PK AI, student_id FK, course_id FK, status ENUM('ALLOTTED','WAITLISTED','REJECTED'), allocated_at, UNIQUE(student_id, course_id)) ON DELETE CASCADE</p>
+            <p class="schema-fields">(allocation_id PK AI, student_id FK, course_id FK, status ENUM('ALLOTTED','WAITLISTED'), allocated_at, UNIQUE(student_id, course_id)) ON DELETE CASCADE</p>
+          </div>
+          <div class="schema-box">
+            <span class="schema-table-name">course_cutoffs</span>
+            <p class="schema-fields">(course_id PK/FK, course_code UNIQUE, seats, allotted_count, cutoff_cgpa NULL, cutoff_status ENUM('OPEN','CLOSED'), updated_at) ON DELETE CASCADE</p>
           </div>
         </div>
       </div>
@@ -808,6 +948,9 @@
   </div>
 
   <!-- SCRIPTS (ZERO CDN DEPENDENCIES) -->
+  <script>
+    window.INITIAL_VIEW = "{{ initial_view|default('student') }}";
+  </script>
   <script src="/static/js/icons.js"></script>
   <script src="/static/js/app.js"></script>
 </body>

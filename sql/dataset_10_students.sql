@@ -1,6 +1,7 @@
 USE course_recommendation_system;
 
 SET FOREIGN_KEY_CHECKS = 0;
+TRUNCATE TABLE course_cutoffs;
 TRUNCATE TABLE allocations;
 TRUNCATE TABLE student_course_preferences;
 TRUNCATE TABLE student_tag_preferences;
@@ -21,14 +22,14 @@ INSERT INTO course_tags (tag_id, tag_name) VALUES
 (10, 'Research-Oriented');
 
 -- Courses
-INSERT INTO courses (course_id, course_code, course_name, credits, min_cgpa_required, max_allocations, current_allocations, department) VALUES
-(1, '24CS540', 'Artificial Intelligence', 4, 7.00, 3, 0, 'CSE'),
-(2, '24CS551', 'Image Processing', 3, 6.50, 4, 0, 'CSE'),
-(3, '24CS560', 'Cloud Computing', 3, 7.50, 2, 0, 'CSE'),
-(4, '24CS570', 'Competitive Programming', 2, 8.00, 3, 0, 'CSE'),
-(5, '24CS581', 'Deep Learning & Neural Networks', 4, 7.80, 3, 0, 'CSE'),
-(6, '24CS582', 'Cyber Security & Ethical Hacking', 3, 6.80, 4, 0, 'CSE'),
-(7, '24CS583', 'Full-Stack Web Development', 3, 6.00, 5, 0, 'CSE');
+INSERT INTO courses (course_id, course_code, course_name, credits, max_allocations, current_allocations, department) VALUES
+(1, '24CS540', 'Artificial Intelligence', 4, 3, 0, 'CSE'),
+(2, '24CS551', 'Image Processing', 3, 4, 0, 'CSE'),
+(3, '24CS560', 'Cloud Computing', 3, 2, 0, 'CSE'),
+(4, '24CS570', 'Competitive Programming', 2, 3, 0, 'CSE'),
+(5, '24CS581', 'Deep Learning & Neural Networks', 4, 3, 0, 'CSE'),
+(6, '24CS582', 'Cyber Security & Ethical Hacking', 3, 4, 0, 'CSE'),
+(7, '24CS583', 'Full-Stack Web Development', 3, 5, 0, 'CSE');
 
 -- Course Tag Map
 INSERT INTO course_tag_map (course_id, tag_id) VALUES

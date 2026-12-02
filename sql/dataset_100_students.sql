@@ -2,6 +2,7 @@ USE course_recommendation_system;
 
 -- Disable FK checks temporarily for bulk reload
 SET FOREIGN_KEY_CHECKS = 0;
+TRUNCATE TABLE course_cutoffs;
 TRUNCATE TABLE allocations;
 TRUNCATE TABLE student_course_preferences;
 TRUNCATE TABLE student_tag_preferences;
@@ -22,21 +23,21 @@ INSERT INTO course_tags (tag_id, tag_name) VALUES
 (10, 'Research-Oriented');
 
 -- Courses (14 diverse electives)
-INSERT INTO courses (course_id, course_code, course_name, credits, min_cgpa_required, max_allocations, current_allocations, department) VALUES
-(1, '24CS540', 'Artificial Intelligence', 4, 7.00, 15, 0, 'CSE'),
-(2, '24CS551', 'Digital Image Processing', 3, 6.50, 14, 0, 'CSE'),
-(3, '24CS560', 'Cloud Computing & Virtualization', 3, 7.20, 16, 0, 'CSE'),
-(4, '24CS570', 'Advanced Competitive Programming', 3, 8.00, 10, 0, 'CSE'),
-(5, '24CS581', 'Deep Learning & Neural Networks', 4, 7.80, 12, 0, 'CSE'),
-(6, '24CS582', 'Cyber Security & Ethical Hacking', 3, 6.80, 14, 0, 'CSE'),
-(7, '24CS583', 'Full-Stack Web Development', 3, 6.00, 20, 0, 'CSE'),
-(8, '24CS584', 'Big Data Analytics & Data Lakes', 3, 7.00, 14, 0, 'CSE'),
-(9, '24CS585', 'Distributed Systems & Microservices', 4, 7.50, 12, 0, 'CSE'),
-(10, '24CS586', 'Natural Language Processing & GenAI', 3, 7.50, 12, 0, 'CSE'),
-(11, '24CS587', 'Internet of Things & Edge Computing', 3, 6.50, 15, 0, 'CSE'),
-(12, '24CS588', 'Blockchain & Smart Contracts', 3, 7.00, 12, 0, 'CSE'),
-(13, '24CS589', 'DevOps Engineering & SRE', 3, 6.80, 16, 0, 'CSE'),
-(14, '24CS590', 'Quantum Computing & Algorithms', 4, 8.20, 8, 0, 'CSE');
+INSERT INTO courses (course_id, course_code, course_name, credits, max_allocations, current_allocations, department) VALUES
+(1, '24CS540', 'Artificial Intelligence', 4, 15, 0, 'CSE'),
+(2, '24CS551', 'Digital Image Processing', 3, 14, 0, 'CSE'),
+(3, '24CS560', 'Cloud Computing & Virtualization', 3, 16, 0, 'CSE'),
+(4, '24CS570', 'Advanced Competitive Programming', 3, 10, 0, 'CSE'),
+(5, '24CS581', 'Deep Learning & Neural Networks', 4, 12, 0, 'CSE'),
+(6, '24CS582', 'Cyber Security & Ethical Hacking', 3, 14, 0, 'CSE'),
+(7, '24CS583', 'Full-Stack Web Development', 3, 20, 0, 'CSE'),
+(8, '24CS584', 'Big Data Analytics & Data Lakes', 3, 14, 0, 'CSE'),
+(9, '24CS585', 'Distributed Systems & Microservices', 4, 12, 0, 'CSE'),
+(10, '24CS586', 'Natural Language Processing & GenAI', 3, 12, 0, 'CSE'),
+(11, '24CS587', 'Internet of Things & Edge Computing', 3, 15, 0, 'CSE'),
+(12, '24CS588', 'Blockchain & Smart Contracts', 3, 12, 0, 'CSE'),
+(13, '24CS589', 'DevOps Engineering & SRE', 3, 16, 0, 'CSE'),
+(14, '24CS590', 'Quantum Computing & Algorithms', 4, 8, 0, 'CSE');
 
 -- Course Tag Map
 INSERT INTO course_tag_map (course_id, tag_id) VALUES

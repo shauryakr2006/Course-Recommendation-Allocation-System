@@ -40,21 +40,22 @@ course_recommendation_system/
 | Table | Columns (key) | Description |
 |-------|---------------|-------------|
 | `students` | `student_id` PK AI, `name`, `email` UNIQUE, `semester`, `department`, `cgpa` DECIMAL(4,2) | Basic student info. |
-| `courses` | `course_id` PK AI, `course_code` UNIQUE, `course_name`, `credits`, `min_cgpa_required`, `max_allocations`, `current_allocations` DEFAULT 0, `department` | Course catalog with seat limits. |
+| `courses` | `course_id` PK AI, `course_code` UNIQUE, `course_name`, `credits`, `max_allocations`, `current_allocations` DEFAULT 0, `department` | Course catalog with seat limits. |
 | `course_tags` | `tag_id` PK AI, `tag_name` UNIQUE | Tag vocabulary (Programming, Theory‑Heavy, …). |
 | `course_tag_map` | `course_id` FK, `tag_id` FK PK(`course_id`,`tag_id`) | Many‑to‑many mapping of tags to courses. |
 | `student_tag_preferences` | `student_id` FK, `tag_id` FK, `preference_rank` INT PK(`student_id`,`tag_id`) | Optional tag preferences (kept for UI reference only). |
 | `student_course_preferences` | `student_id` FK, `course_id` FK, `preference_rank` INT PK(`student_id`,`course_id`) | **Core** – ranked list of up to 5 courses per student. |
-| `allocations` | `allocation_id` PK AI, `student_id` FK, `course_id` FK, `status` ENUM('ALLOTTED','WAITLISTED','REJECTED'), `allocated_at` TIMESTAMP | Result of the allocation cycle. |
+| `allocations` | `allocation_id` PK AI, `student_id` FK, `course_id` FK, `status` ENUM('ALLOTTED','WAITLISTED'), `allocated_at` TIMESTAMP | Result of the allocation cycle. |
+| `course_cutoffs` | `course_id` PK/FK, `course_code` UNIQUE, `seats`, `allotted_count`, `cutoff_cgpa`, `cutoff_status` ENUM('OPEN','CLOSED') | Computed course cutoffs after allocation. |
 
 ### 3.1 Stored Procedures & Triggers
-* **`run_full_allocation_cycle()`** – Clears previous allocations, resets `current_allocations`, then iterates over courses (ordered by `course_id`). For each course it processes all students who listed that course, ordered by:
+* **`run_full_allocation_cycle()`** – Clears previous cutoffs and allocations, resets `current_allocations`, then processes students in descending CGPA order across their ranked preferences:
   1. **CGPA (desc)**
   2. **Preference rank (asc)**
   3. **Submission timestamp (asc)**
   4. **Student ID (asc)**
   If the course still has free seats, an `ALLOTTED` row is inserted and `current_allocations` is incremented; otherwise a `WAITLISTED` row is created.
-* **Fallback procedure (`allocate_unallotted_fallback()` – called from the main cycle)** – After the normal loop, any student without an `ALLOTTED` row receives the *best* course they qualify for (highest `min_cgpa_required` they meet). The allocation reason is stored as a generated text column (`allocation_reason`).
+* **Fallback procedure (`allocate_unallotted_fallback()` – called from the main cycle)** – After the normal loop, any student without an `ALLOTTED` row receives the best available open course (`ORDER BY credits DESC, course_id ASC`). Afterwards, `course_cutoffs` is populated with each course's lowest allotted CGPA (or `NULL` if no allotments, and `'OPEN'` if not full).
 * **Triggers** on `allocations` ensure `current_allocations` never exceeds `max_allocations` and automatically roll back when a violation occurs.
 
 ---

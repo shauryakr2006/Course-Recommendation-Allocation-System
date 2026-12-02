@@ -112,11 +112,10 @@ courses
  ├── course_id         PK  AUTO_INCREMENT
  ├── course_code       VARCHAR(20) UNIQUE
  ├── course_name       VARCHAR(150)
- ├── course_type       ENUM('Core','Elective','Lab','Project')
  ├── credits           INT
  ├── max_allocations   INT
  ├── current_allocations  INT DEFAULT 0
- └── min_cgpa_required DECIMAL(3,2)
+ └── department        VARCHAR(50)
 
 course_tags
  ├── tag_id    PK
@@ -170,14 +169,12 @@ students ──< student_course_preferences >── courses
 
 ```sql
 v_student_shortlist
-  -- Students eligible for each course (cgpa >= min_cgpa_required)
-  -- Used as the input gate to the allocation engine
-  SELECT student_id, course_id, preference_rank, submitted_at
-  FROM   student_course_preferences scp
-  JOIN   courses c ON scp.course_id = c.course_id
-  JOIN   students s ON scp.student_id = s.student_id
-  WHERE  s.cgpa >= c.min_cgpa_required
-    AND  c.current_allocations < c.max_allocations
+  -- Students matched to courses by interest tags
+  SELECT s.student_id, s.name, c.course_id, c.course_code, c.course_name, MIN(stp.preference_rank)
+  FROM   students s
+  JOIN   student_tag_preferences stp ON s.student_id = stp.student_id
+  JOIN   course_tag_map ctm ON stp.tag_id = ctm.tag_id
+  JOIN   courses c ON ctm.course_id = c.course_id
 ```
 
 ---
@@ -201,12 +198,12 @@ run_full_allocation_cycle()          ← Entry point (called from /api/run-cycle
  │
  └─ CALL allocate_unallotted_fallback()
       │
-      └─ For each student NOT yet in allocations:
-          └─ Find best available course (no preference needed):
-              ├─ min_cgpa_required DESC  (most demanding they qualify for)
+      └─ For each student NOT yet allotted:
+          └─ Find best available open course (no preference needed):
               ├─ credits DESC            (highest value)
               └─ course_id ASC           (deterministic)
-              → INSERT INTO allocations (status='ALLOTTED', notes='Fallback')
+              → INSERT INTO allocations (status='ALLOTTED')
+ └─ Populate course_cutoffs (seats, allotted_count, cutoff_cgpa, cutoff_status)
 ```
 
 ### 4-Tier Tie-Breaking in `allocate_courses`

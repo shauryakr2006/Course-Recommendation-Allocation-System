@@ -613,3 +613,47 @@ thead th { padding: 0.65rem 1rem; font-size: 0.65rem; font-weight: 700; text-tra
   .demo-top-bar { padding: 0.9rem 1rem; }
   .modal-box { padding: 1rem; }
 }
+
+
+/* ===================================================================== */
+/* VIEW SWITCHER (STUDENT VIEW / TEACHER VIEW)                           */
+/* ===================================================================== */
+.view-switcher {
+  display: inline-flex;
+  background: rgba(15, 23, 42, 0.08);
+  padding: 3px;
+  border-radius: 8px;
+  gap: 2px;
+}
+
+.view-btn {
+  border: none;
+  background: transparent;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  color: inherit;
+  opacity: 0.75;
+  transition: all 0.15s ease;
+}
+
+.view-btn.active {
+  background: #ffffff;
+  color: #0f172a;
+  opacity: 1;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+body.view-student .teacher-only {
+  display: none !important;
+}
+
+body.view-teacher .student-only {
+  display: none !important;
+}
+
+body.view-teacher #student-picker-wrap {
+  display: none !important;
+}
