@@ -50,10 +50,17 @@ DEFAULT_STUDENT_PASSWORD=student123
 Start your MySQL server, create the `elective_portal` database, and load the schema, sample data, and v2 upgrade:
 
 ```bash
-mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS elective_portal CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-mysql -u root -p elective_portal < sql/portal.sql
-mysql -u root -p elective_portal < sql/portal_sample_data.sql
-mysql -u root -p elective_portal < sql/portal_v2_upgrade.sql
+# For Docker users:
+docker exec elective-mysql mysql -uroot -pdaddy -e "CREATE DATABASE IF NOT EXISTS elective_portal CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+docker exec -i elective-mysql mysql -uroot -pdaddy elective_portal < sql/portal.sql
+docker exec -i elective-mysql mysql -uroot -pdaddy elective_portal < sql/portal_sample_data.sql
+docker exec -i elective-mysql mysql -uroot -pdaddy elective_portal < sql/portal_v2_upgrade.sql
+
+# For local MySQL users:
+mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS elective_portal CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+mysql -uroot -p elective_portal < sql/portal.sql
+mysql -uroot -p elective_portal < sql/portal_sample_data.sql
+mysql -uroot -p elective_portal < sql/portal_v2_upgrade.sql
 ```
 
 > **Linux note (`Error 1698: Access denied for user 'root'@'localhost'`):** On Ubuntu/Debian, `root` uses `auth_socket` by default. Create a dedicated TCP user (e.g., `portal`) matching `.env`, or switch `root` to `caching_sha2_password`.
