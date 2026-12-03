@@ -13,7 +13,7 @@ course_recommendation_system/
 ├── CODEBASE.md                   ← This file
 ├── README.md                     ← Quick-start / run instructions
 ├── README_DOCS.md                ← Extended documentation
-├── start_web_app.bat             ← One-click launcher (root-level alias)
+├── start_web_app.sh             ← One-click launcher (root-level alias)
 ├── er_diagram.png                ← ER diagram image
 ├── er_diagram.svg                ← ER diagram vector
 ├── DBMS_Project_Report.docx      ← Project report
@@ -28,7 +28,7 @@ course_recommendation_system/
 │
 └── web/                          ← Flask web application
     ├── app.py                    ← All backend routes + DB helpers
-    ├── start_app.bat             ← Windows batch launcher
+    ├── start_app.sh             ← Bash launcher
     ├── start_app.ps1             ← PowerShell launcher
     ├── templates/
     │   └── index.html            ← Single-page HTML shell (tab structure, modals)

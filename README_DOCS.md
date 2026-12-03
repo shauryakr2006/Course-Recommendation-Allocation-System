@@ -119,7 +119,7 @@ flowchart TD
    ```
 4. **Start the server**:
    ```bash
-   python -m web.app   # or double‑click start_app.bat
+   python -m web.app   # or run web/start_app.sh
    ```
    The app will be reachable at `http://127.0.0.1:5000/`.
 5. **Running tests**:

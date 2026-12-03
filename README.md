@@ -69,32 +69,32 @@ Execute the scripts in the following exact sequence using the MySQL Command-Line
 
 ### Persistent Database Architecture & Auto-Setup
 The system stores all database records permanently on disk in MySQL 8.0.
-- When launching the web app (`start_web_app.bat`), the server automatically checks for the stored database.
+- When launching the web app (`start_web_app.sh`), the server automatically checks for the stored database.
 - If data already exists, **no create or insert is run**—your stored students, preferences, and allocations are preserved exactly as left.
 - Manual execution of the SQL scripts below is only required if you wish to initialize or inspect the database outside the web UI:
 
 ### Step 1: Initialize Database & Schema (One-Time Setup)
 Creates the schema, tables, foreign keys, cascade rules, indexes, view, triggers, and stored procedures idempotently (`IF NOT EXISTS`):
 ```bash
-mysql -u root -p < sql/schema.sql
+mariadb -u root -p < sql/schema.sql
 ```
 
 ### Step 2: Populate Initial Dataset (Optional Manual Seed)
 Loads the test cohort (e.g. 10 demo students):
 ```bash
-mysql -u root -p < sql/dataset_10_students.sql
+mariadb -u root -p < sql/dataset_10_students.sql
 ```
 
 ### Step 3: Run Allocation & Inspect Demo Queries
 Executes `CALL run_full_allocation_cycle();`, queries course allocation results joined with student details, displays seat utilization, and shows the shortlist for Student 1:
 ```bash
-mysql -u root -p < demo_queries.sql
+mariadb -u root -p < sql/demo_queries.sql
 ```
 
 ### Step 4: Run the Complete Test Suite
 Executes the comprehensive automated test suite (Tests A through I) validating table counts, CHECK constraints, foreign keys, boundary conditions, view correctness, trigger invariants, tie-breaking, and cascade deletes:
 ```bash
-mysql -u root -p < tests.sql
+mariadb -u root -p < sql/tests.sql
 ```
 
 ---
@@ -129,7 +129,7 @@ An interactive web application is included in the `web/` folder. It connects dir
 
 Simply run one of the following:
 
-- **Option A (Double-Click):** Double-click [start_web_app.bat](file:///d:/Progress%20Playground/Development/Full%20Stack/SQL/course_recommendation_system/start_web_app.bat) in the project root.
+- **Option A (Terminal):** Run `./start_web_app.sh` from the project root.
 - **Option B (Command Line):**
   ```bash
   cd web
@@ -151,6 +151,6 @@ Simply run one of the following:
 | `tests.sql` | Verification suite: Exhaustive tests A through I covering domain constraints, boundary values, trigger mechanics, idempotency, tie-breaking, and cascade operations. |
 | `web/app.py` | Flask backend: REST APIs connecting directly to the live MySQL 8.0 server for real-time interactivity. |
 | `web/templates/index.html` | Frontend UI: Modern Tailwind CSS application with course catalog, 100-student directory, search, pagination, and trigger playground. |
-| `start_web_app.bat` | One-click launcher: Launches the web app and opens the browser to `http://localhost:5000`. |
+| `start_web_app.sh` | One-click launcher: Launches the web app and opens the browser to `http://localhost:5000`. |
 | `er_diagram.svg` / `er_diagram.png` | Complete Entity-Relationship diagram illustrating entities, primary/foreign keys, attributes, and $1:N$ relationships. |
 | `DBMS_Project_Report.docx` | Comprehensive formal laboratory mini-project report formatted for academic submission. |

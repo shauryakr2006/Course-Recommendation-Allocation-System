@@ -5,10 +5,10 @@ from flask import Flask, render_template, jsonify, request, send_from_directory
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
 
-MYSQL_BIN = r"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe"
+MYSQL_BIN = r"/usr/bin/mariadb"  # Adjust this path to your MySQL CLI binary location
 DB_NAME = "course_recommendation_system"
 DB_USER = "root"
-DB_PASS = "yummy"
+DB_PASS = "mysqlroot"  # Adjust this to your MySQL root password
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SQL_DIR = os.path.join(PROJECT_ROOT, "sql")
@@ -69,8 +69,15 @@ def execute_sql_file(file_path):
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"SQL file not found: {file_path}")
     
-    cmd = f'"{MYSQL_BIN}" -u{DB_USER} -p{DB_PASS} < "{file_path}"'
-    proc = subprocess.run(f'cmd.exe /c {cmd}', shell=True, capture_output=True, text=True, encoding="utf-8")
+    cmd = [MYSQL_BIN, f"-u{DB_USER}", f"-p{DB_PASS}"]
+    with open(file_path, "r", encoding="utf-8") as sql_file:
+        proc = subprocess.run(
+            cmd,
+            stdin=sql_file,
+            capture_output=True,
+            text=True,
+            encoding="utf-8"
+        )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or "Failed to run SQL file")
     return True
@@ -99,7 +106,7 @@ def status():
         """)[0]
         return jsonify({
             "status": "connected",
-            "server": "MySQL Community Server 8.0",
+            "server": "MariaDB 10.5 or MySQL 8.0+",
             "version": ver.get("version"),
             "user": ver.get("user"),
             "database": DB_NAME,
