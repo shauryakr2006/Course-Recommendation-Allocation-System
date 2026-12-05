@@ -574,7 +574,7 @@ async function loadOverview() {
 // Load Course Catalog
 async function loadCoursesCatalog() {
   try {
-    const res = await fetch('/api/courses');
+    const res = await fetch(`/api/courses?view=${encodeURIComponent(currentView)}`);
     globalCourses = await res.json();
     document.getElementById('nav-courses-count').innerText = globalCourses.length;
 
@@ -604,10 +604,55 @@ function renderCoursesCatalog() {
     ? globalCourses
     : globalCourses.filter(c => c.tags.includes(currentCourseTagFilter));
 
+  const isStudentView = currentView === 'student';
   const container = document.getElementById('catalog-cards-container');
   container.innerHTML = filtered.map(c => {
-    const isFull = parseInt(c.current_allocations) >= parseInt(c.max_allocations);
+    const maxSeats = parseInt(c.max_allocations) || 0;
+    const currAlloc = parseInt(c.current_allocations) || 0;
+    const seatsRemaining = Math.max(0, maxSeats - currAlloc);
+    const fillPct = maxSeats > 0 ? Math.min(100, Math.round((currAlloc / maxSeats) * 100)) : 0;
+    const isFull = currAlloc >= maxSeats;
     const enrolled = c.enrolled_students || [];
+
+    if (isStudentView) {
+      return `
+        <div class="catalog-card hover-shadow">
+          <div class="catalog-card-header">
+            <div>
+              <span class="course-dept-label">${c.course_code} • ${c.department}</span>
+              <h3 class="catalog-course-name">${c.course_name}</h3>
+            </div>
+            <span class="badge ${isFull ? 'badge-status-full' : 'badge-status-ok'}">
+              ${isFull ? 'FULL' : `${seatsRemaining} Seats Open`}
+            </span>
+          </div>
+
+          <div class="tag-row">
+            ${c.tags.map(t => `<span class="tag-pill">${t}</span>`).join('')}
+          </div>
+
+          <div class="catalog-meta-grid">
+            <div>Credits: <strong>${c.credits}</strong></div>
+            <div>Capacity: <strong>${maxSeats} Seats</strong></div>
+            <div>Status: <strong>${c.cutoff_status || 'OPEN'}</strong></div>
+            <div>Cutoff CGPA: <strong>${c.cutoff_cgpa ? c.cutoff_cgpa : 'N/A'}</strong></div>
+          </div>
+
+          <div class="catalog-enrolled-section">
+            <div class="bar-label-row">
+              <span>Seat Availability (${seatsRemaining} of ${maxSeats} left)</span>
+              <span>${fillPct}%</span>
+            </div>
+            <div class="progress-track" style="margin-bottom:0.65rem;">
+              <div class="progress-bar ${isFull ? 'bar-full' : 'bar-ok'}" style="width: ${fillPct}%"></div>
+            </div>
+            <button type="button" onclick="switchTab('tab-student-portal')" class="btn btn-ghost" style="width:100%;justify-content:center;font-size:0.75rem;">
+              Rank in My Preferences →
+            </button>
+          </div>
+        </div>
+      `;
+    }
 
     return `
       <div class="catalog-card hover-shadow">
@@ -617,7 +662,7 @@ function renderCoursesCatalog() {
             <h3 class="catalog-course-name">${c.course_name}</h3>
           </div>
           <span class="badge ${isFull ? 'badge-status-full' : 'badge-status-ok'}">
-            ${c.current_allocations} / ${c.max_allocations} Seats
+            ${currAlloc} / ${maxSeats} Seats
           </span>
         </div>
 
@@ -1030,6 +1075,7 @@ function switchView(view) {
   } else {
     switchTab('tab-dashboard');
   }
+  loadCoursesCatalog();
 }
 
 async function loadStudentPicker() {

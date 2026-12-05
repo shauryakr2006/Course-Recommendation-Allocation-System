@@ -294,6 +294,7 @@ def get_student_details(student_id):
 @app.route('/api/courses')
 def get_courses():
     try:
+        view = request.args.get("view", "").strip().lower()
         courses = execute_mysql_query("""
             SELECT 
                 c.course_id,
@@ -321,14 +322,17 @@ def get_courses():
             """)
             c["tags"] = [t["tag_name"] for t in tags]
 
-            allotted = execute_mysql_query(f"""
-                SELECT s.student_id, s.name, s.cgpa, a.allocated_at 
-                FROM allocations a
-                JOIN students s ON a.student_id = s.student_id
-                WHERE a.course_id = {cid} AND a.status = 'ALLOTTED'
-                ORDER BY s.cgpa DESC;
-            """)
-            c["enrolled_students"] = allotted
+            if view == "student":
+                c["enrolled_students"] = []
+            else:
+                allotted = execute_mysql_query(f"""
+                    SELECT s.student_id, s.name, s.cgpa, a.allocated_at 
+                    FROM allocations a
+                    JOIN students s ON a.student_id = s.student_id
+                    WHERE a.course_id = {cid} AND a.status = 'ALLOTTED'
+                    ORDER BY s.cgpa DESC;
+                """)
+                c["enrolled_students"] = allotted
 
         return jsonify(courses)
     except Exception as e:

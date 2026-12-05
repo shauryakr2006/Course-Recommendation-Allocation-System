@@ -644,27 +644,41 @@
           is strictly governed by idempotent stored procedures and ACID-compliant trigger-enforced capacity invariants.
         </p>
 
-        <!-- 3-Stage Pipeline Diagram -->
-        <div class="engine-steps" style="grid-template-columns:repeat(3, 1fr);">
+        <!-- 5-Stage Pipeline Diagram -->
+        <div class="engine-steps" style="grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));">
+          <div class="engine-step step-purple">
+            <div class="engine-step-num">Phase 1</div>
+            <h4 class="engine-step-title">Tag-Based Shortlisting</h4>
+            <code class="engine-step-code">v_student_shortlist</code>
+            <p class="engine-step-desc">Matches <code class="mono">student_tag_preferences</code> with <code class="mono">course_tag_map</code> to recommend deduplicated electives.</p>
+          </div>
+
           <div class="engine-step step-blue">
             <div class="engine-step-num">Step 1</div>
             <h4 class="engine-step-title">Course Preferences</h4>
             <code class="engine-step-code">student_course_preferences</code>
-            <p class="engine-step-desc">Students explore interest tracks in the Course Catalog and submit 2 to 5 ranked elective choices.</p>
+            <p class="engine-step-desc">Students explore interest tracks in the Course Catalog and submit ranked elective choices (typically 2 to 5 in the UI).</p>
           </div>
 
           <div class="engine-step step-teal">
             <div class="engine-step-num">Step 2</div>
             <h4 class="engine-step-title">Primary Allocation Engine</h4>
-            <code class="engine-step-code">allocate_courses(course_id)</code>
-            <p class="engine-step-desc">Deterministic 4-tier ranking allocates seats up to <code class="mono">max_allocations</code>. Overflows are placed in WAITLIST.</p>
+            <code class="engine-step-code">run_full_allocation_cycle()</code>
+            <p class="engine-step-desc">Nested cursors process students by merit &amp; timestamp, allocating seats up to <code class="mono">max_allocations</code>. Overflows are placed in <code class="mono">WAITLISTED</code>.</p>
           </div>
 
           <div class="engine-step step-indigo">
             <div class="engine-step-num">Step 3</div>
             <h4 class="engine-step-title">Merit Fallback Sweep</h4>
             <code class="engine-step-code">allocate_unallotted_fallback()</code>
-            <p class="engine-step-desc">If choices are full or ineligible, unallotted students are assigned to the best available elective based on CGPA.</p>
+            <p class="engine-step-desc">If preferred courses are full, unallotted students are iterated by CGPA and assigned to the open course ordered by <code class="mono">credits DESC, course_id ASC</code>.</p>
+          </div>
+
+          <div class="engine-step step-blue">
+            <div class="engine-step-num">Step 4</div>
+            <h4 class="engine-step-title">Cutoff Computation</h4>
+            <code class="engine-step-code">course_cutoffs</code>
+            <p class="engine-step-desc">Populates each course's <code class="mono">cutoff_cgpa</code> (lowest allotted CGPA) and <code class="mono">OPEN</code> / <code class="mono">CLOSED</code> status.</p>
           </div>
         </div>
       </div>
@@ -673,7 +687,7 @@
       <div class="card card-body">
         <h3 class="section-title mb-3">Deterministic Multi-Tier Tie-Breaking Hierarchy</h3>
         <p class="small text-muted mb-4" style="line-height:1.6">
-          The stored procedure executes window function <code class="mono">ROW_NUMBER() OVER (...)</code> to order all competing applicants. Rank numbers are uniquely assigned without shared positions:
+          <code class="mono">run_full_allocation_cycle()</code> uses nested cursors: an outer student cursor ordered by <code class="mono">(s.cgpa DESC, COALESCE(p.first_submitted_at, '9999-12-31 23:59:59') ASC, s.student_id ASC)</code> and an inner preference cursor ordered by <code class="mono">(scp.preference_rank ASC, scp.submitted_at ASC, scp.course_id ASC)</code>. For single-course tie-break testing, <code class="mono">allocate_courses(p_course_id)</code> uses <code class="mono">ROW_NUMBER() OVER (...)</code>:
         </p>
 
         <div class="engine-steps">
@@ -756,6 +770,13 @@
             </p>
           </div>
           <div class="schema-box">
+            <span class="schema-table-name">v_student_shortlist (SQL VIEW)</span>
+            <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
+              Joins <code class="mono">students</code>, <code class="mono">student_tag_preferences</code>, <code class="mono">course_tag_map</code>, and <code class="mono">courses</code>. Uses <code class="mono">MIN(stp.preference_rank)</code> grouped by student and course to deduplicate recommended electives when multiple interest tags match.
+            </p>
+          </div>
+
+          <div class="schema-box">
             <span class="schema-table-name">allocate_unallotted_fallback() (STORED PROCEDURE)</span>
             <p class="schema-fields" style="font-family:inherit;font-size:0.72rem;color:var(--slate-600);margin-top:0.4rem;line-height:1.5">
               Identifies students without an allotment and evaluates available seats across all courses. Assigns the best available elective (<code class="mono">ORDER BY credits DESC, course_id ASC</code>) based on academic merit.
@@ -769,7 +790,7 @@
         <div class="flex items-center justify-between mb-4">
           <div>
             <h3 class="section-title">Entity-Relationship (ER) Diagram</h3>
-            <p class="small text-muted mt-1">7 BCNF / 3NF Relational Tables with 1..N Cardinality and Cascading Referential Integrity</p>
+            <p class="small text-muted mt-1">8 BCNF / 3NF Relational Tables with 1..N &amp; 1 : 0..1 Cardinality and Cascading Referential Integrity</p>
           </div>
           <a href="/static/img/er_diagram.png" target="_blank" class="small font-bold" style="color:var(--brand)">
             <span>Open High-Res PNG</span>
@@ -793,7 +814,7 @@
           </div>
           <div class="schema-box">
             <span class="schema-table-name">courses</span>
-            <p class="schema-fields">(course_id PK AI, course_code UNIQUE, course_name, credits CHECK>0, max_allocations, current_allocations, department)</p>
+            <p class="schema-fields">(course_id PK AI, course_code UNIQUE, course_name, credits CHECK>0, max_allocations, current_allocations DEFAULT 0 CHECK>=0, department)</p>
           </div>
           <div class="schema-box">
             <span class="schema-table-name">course_tags</span>
@@ -818,6 +839,10 @@
           <div class="schema-box">
             <span class="schema-table-name">course_cutoffs</span>
             <p class="schema-fields">(course_id PK/FK, course_code UNIQUE, seats, allotted_count, cutoff_cgpa NULL, cutoff_status ENUM('OPEN','CLOSED'), updated_at) ON DELETE CASCADE</p>
+          </div>
+          <div class="schema-box">
+            <span class="schema-table-name">Performance Indexes</span>
+            <p class="schema-fields">idx_scp_course_id (student_course_preferences.course_id), idx_allocations_student_id (allocations.student_id), idx_allocations_course_id (allocations.course_id)</p>
           </div>
         </div>
       </div>
