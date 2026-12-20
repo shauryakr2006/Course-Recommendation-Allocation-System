@@ -88,13 +88,13 @@ mysql -u root -p < sql/dataset_10_students.sql
 ### Step 3: Run Allocation & Inspect Demo Queries
 Executes `CALL run_full_allocation_cycle();`, queries course allocation results joined with student details, displays seat utilization, and shows the shortlist for Student 1:
 ```bash
-mysql -u root -p < demo_queries.sql
+mysql -u root -p < sql/demo_queries.sql
 ```
 
 ### Step 4: Run the Complete Test Suite
 Executes the comprehensive automated test suite (Tests A through I) validating table counts, CHECK constraints, foreign keys, boundary conditions, view correctness, trigger invariants, tie-breaking, and cascade deletes:
 ```bash
-mysql -u root -p < tests.sql
+mysql -u root -p < sql/tests.sql
 ```
 
 ---
@@ -143,14 +143,15 @@ Simply run one of the following:
 
 | File | Description |
 | :--- | :--- |
-| `schema.sql` | DDL script: Database creation, 7 normalized tables, 3 performance indexes, 1 shortlist view, 2 integrity triggers, and 2 stored procedures. |
-| `dataset_10_students.sql` | Demo sandbox dataset: 10 students, 7 elective courses, 10 tags, and 17 course preferences tailored for live interactive viva experiments. |
-| `dataset_100_students.sql` | Large-scale institutional dataset: 100 students, 14 diverse elective courses, 10 categories, 278 tag preferences, and 296 course applications. |
-| `sample_data.sql` | Benchmark laboratory dataset: 8 students, 4 elective courses, 4 categorical tags, mappings, and preference rankings for strict test suite verification. |
-| `demo_queries.sql` | Demonstration script: Executes the full allocation cycle and queries allocations, course capacities, and student shortlist. |
-| `tests.sql` | Verification suite: Exhaustive tests A through I covering domain constraints, boundary values, trigger mechanics, idempotency, tie-breaking, and cascade operations. |
+| `sql/schema.sql` | DDL script: Database creation, 8 normalized tables (including `course_cutoffs`), 3 performance indexes, 1 shortlist view, 2 integrity triggers, and 3 stored procedures. |
+| `sql/dataset_10_students.sql` | Demo sandbox dataset: 10 students, 7 elective courses, 10 tags, and 17 course preferences tailored for live interactive viva experiments. |
+| `sql/dataset_100_students.sql` | Large-scale institutional dataset: 100 students, 14 diverse elective courses, 10 categories, 278 tag preferences, and 296 course applications. |
+| `sql/sample_data.sql` | Benchmark laboratory dataset: 8 students, 4 elective courses, 4 categorical tags, mappings, and preference rankings for strict test suite verification. |
+| `sql/demo_queries.sql` | Demonstration script: Executes the full allocation cycle and queries allocations, course capacities, and student shortlist. |
+| `sql/tests.sql` | Verification suite: Exhaustive tests A through I covering domain constraints, boundary values, trigger mechanics, idempotency, tie-breaking, and cascade operations. |
 | `web/app.py` | Flask backend: REST APIs connecting directly to the live MySQL 8.0 server for real-time interactivity. |
-| `web/templates/index.html` | Frontend UI: Modern Tailwind CSS application with course catalog, 100-student directory, search, pagination, and trigger playground. |
+| `web/templates/index.html` | Frontend UI: Interactive web application with course catalog, student directory, search, pagination, and trigger playground. |
 | `start_web_app.bat` | One-click launcher: Launches the web app and opens the browser to `http://localhost:5000`. |
 | `er_diagram.svg` / `er_diagram.png` | Complete Entity-Relationship diagram illustrating entities, primary/foreign keys, attributes, and $1:N$ relationships. |
 | `DBMS_Project_Report.docx` | Comprehensive formal laboratory mini-project report formatted for academic submission. |
+| `PROJECT_CONTEXT.md` | Full technical context reference covering directory structure, schema, stored procedures, triggers, and Flask API routes. |
